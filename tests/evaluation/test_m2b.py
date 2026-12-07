@@ -151,6 +151,7 @@ def test_suite_reports_every_preregistered_analysis(suite: dict[str, Any]) -> No
         "rule_minus_router",
         "always_reference_minus_router",
     }
+    assert suite["fit"]["reference_model"] in {"cheap", "mid", "strong"}
     assert set(suite["cost_study"]["dev_metrics"]) == {"C0", "C1", "C2", "C3"}
     assert suite["sensitivity"]["robustness"] in {"insensitive", "sensitive"}
     assert any("m2_selected" in e["tags"] for e in suite["sensitivity"]["evaluated"])

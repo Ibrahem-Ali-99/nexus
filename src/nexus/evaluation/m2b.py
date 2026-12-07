@@ -468,6 +468,20 @@ def run_suite(inputs: LabInputs, config: M2Config, *, hle_source: str | None) ->
     sens = sensitivity(inputs, fit, config)
     results: dict[str, Any] = {
         "suite": config.suite,
+        "fit": {
+            key: primary.results[key]
+            for key in (
+                "splits",
+                "clusters",
+                "knn",
+                "reference_model",
+                "cheapest_model",
+                "hull_vertices_dev",
+                "pareto_frontier_dev",
+                "cost_scale_reference_train_mean_usd",
+                "reference_test",
+            )
+        },
         "primary_g1": primary.results["e2"]
         | {"e4": primary.results["e4"], "splits": primary.results["splits"]},
         "pooled_constraint": pooled,
