@@ -16,7 +16,7 @@
 
 | Purpose | Data | Notes |
 |---|---|---|
-| Routing method validation | Public precomputed routing datasets (RouterBench, LLMRouterBench, RouterEval, RouteLLM releases) | ~$0 inference; check licences (U-07); older model sets |
+| Routing method validation | Public precomputed routing datasets (used: LLMRouterBench, AutoBench ARB 2026-10; rejected on licence/completeness: RouterBench, SPROUT, xRouteBench, RouterArena, RouterEval, RouteLLM releases) | ~$0 inference; check licences (U-07); older model sets; small or judge-scored suites have low power |
 | Realistic routing evaluation | A NEXUS "reference workload": curated mix of open datasets (math with exact answers, code with unit tests, extraction with schemas, open-ended chat judged by rubric) run against current models | Inference cost estimated and approved before running; responses cached and versioned so the run is paid for once |
 | Tenant evaluation | Tenant-uploaded items | Per-tenant reports; never mixed into global data |
 | Guardrails | Public PII and prompt-injection benchmark sets + synthetic hard negatives | Licences checked |

@@ -3,17 +3,21 @@
 Self-hostable LLM gateway whose core is a constraint-aware, evaluation-driven model router.
 Start with [docs/PROJECT_VISION.md](docs/PROJECT_VISION.md); project rules are in [CLAUDE.md](CLAUDE.md).
 
-**Status:** M0 (foundation) complete; M2 (offline routing lab) completed within its time-box.
+**Status:** M0 (foundation) complete; M2 (offline routing lab) and M2b (second G1 suite and
+validation completion) complete. **Gate G1: FAIL** (MEASURED, see below).
 There is no gateway yet. Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).
 
 **First MEASURED routing result** (one public suite, LLMRouterBench; method validation on older
 models, not a savings claim for current models): at α = 0.95 the certified kNN router cost
 $0.0180/item less than the certified non-routing convex hull, 95 % CI [$0.0103, $0.0310]. Pooled
-quality hides large per-benchmark losses (e.g. HLE quality retention 0.44). The G1 gate needs a
-second independent suite and is **not yet decided**. Details, caveats and run links:
-[benchmarks/README.md](benchmarks/README.md#results); run artefact:
-[`m2-impute_median-20261207T165811Z-ce57f907`](benchmarks/results/m2-impute_median-20261207T165811Z-ce57f907/).
+quality hides large per-benchmark losses (e.g. HLE quality retention 0.44). On the independent
+second suite (AutoBench ARB 2026-10, CC-BY-4.0) the router showed no saving over the hull: Δ =
+−$0.00002/item, 95 % CI [−$0.00154, $0.00011], so the pre-registered G1 rule gives **FAIL**.
+Under per-family quality floors the router certifies nothing but the reference model on suite 1.
+Details, caveats and run links: [benchmarks/README.md](benchmarks/README.md#results); run
+artefacts: [`m2-impute_median-20261207T165811Z-ce57f907`](benchmarks/results/m2-impute_median-20261207T165811Z-ce57f907/),
+[`m2b-20261207T184749Z-a6f77ec3`](benchmarks/results/m2b-20261207T184749Z-a6f77ec3/).
 
 ## Requirements
 
