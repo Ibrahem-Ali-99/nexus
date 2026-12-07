@@ -122,9 +122,11 @@ All numbers below are **MEASURED** in run
 including Deviations 1–5, seed 20261207, both datasets verified against committed manifests).
 
 **Disclosure (protocol Deviation 1).** A dirty-tree smoke run printed the suite-2 outcome before
-the independent reviews ran. Review fixes changed only diagnostics, reporting and run-validity
-checks, never the G1 rule, constraint, baselines, splits or grids. The committed run reproduced
-the smoke run's G1 numbers.
+the independent reviews ran. Changes after the smoke run (Deviations 3 and 5) touched
+diagnostics, reporting, run-validity checks, the C2 estimator, the adoption-rule round-off and
+the E3 reference configuration. None touched the G1 rule, constraint, baselines, splits or grids.
+The committed run's G1 numbers are identical to the smoke run's (a local scratch artefact, not
+committed).
 
 **Suite 2: AutoBench Router Benchmark (ARB) 2026-10** ([manifest](../data/manifests/autobench_arb_2026_10.json)).
 - Licence: CC-BY-4.0 (questions, scores, costs); attribution "Autobench, *Do LLM Routers Pay
@@ -148,11 +150,12 @@ the smoke run's G1 numbers.
 
 Suite 1 is the M2 run re-executed: the entire `results.json` reproduced exactly. On suite 2 the
 certified router (μ* = 1.28; test QR 0.918, $0.00032) costs slightly more than the certified
-hull (0.32·Deepseek-v4-flash + 0.68·Gemma-4-31b-it; QR 0.944, $0.00030). Both mostly use the
-two cheapest models, and the cheapest model alone reaches QR 0.943 at $0.00024 on test. On this
-suite there is almost nothing for a router to gain, and the router found no saving.
+hull (0.32·Deepseek-v4-flash + 0.68·Gemma-4-31b-it; QR 0.944, $0.00030). Both use only
+Deepseek-v4-flash and Gemma-4-31b-it, and the dev-cheapest model (Gemma-4-31b-it) alone reaches
+QR 0.943 at $0.00024 on test. On this suite a router has little to gain: the test oracle reaches
+α at $0.00016. The router found no saving.
 Both suite-2 certified policies fell below α on the 28 test items, while E4 pool coverage was
-1.00 for both: small-sample noise.
+1.00 for both, which is consistent with small-sample noise.
 
 **Router vs all baselines under identical constraints** (test cost USD/item, QR; Δ = baseline − router, paired bootstrap):
 
@@ -166,9 +169,10 @@ Both suite-2 certified policies fell below α on the 28 test items, while E4 poo
 - On suite 1 the router beats every baseline, including the new rule router (static
   family → model map using the benchmark label, which favours that baseline). Suite-1 analyses
   other than G1 are **exploratory**, because M2 test results motivated them.
-- On suite 2 the router beats only always-reference.
+- On suite 2 the router beats only always-reference. Suite-2 comparisons, including the rule
+  router, are **secondary** (protocol §0, §9).
 
-**Per-family quality floors (pooled QR ≥ 0.95 and each family QR ≥ 0.90; intersection-union
+**Per-family quality floors (pooled QR ≥ 0.95 and each family, or merged small group, QR ≥ 0.90; intersection-union
 test; secondary).**
 - Suite 1 (exploratory): no router operating point passes. The router falls back to the
   reference, and so do best single and the rule router. Only the hull certifies a non-reference
@@ -181,7 +185,8 @@ test; secondary).**
 - The per-family QR of every certified policy is in `results.json` (`per_family_test`). On
   suite 2, `planning_agentic` QR is 0.74–0.79 for every non-reference policy.
 
-**Cost prediction (estimators fitted on train, chosen on dev).** Normalised MAE (MAE / reference
+**Cost prediction (estimators fitted on train, chosen on dev; suite 1 exploratory, suite 2
+confirmatory secondary).** Normalised MAE (MAE / reference
 mean cost) on dev:
 
 | Estimator | Suite 1 | Suite 2 |
@@ -196,7 +201,8 @@ mean cost) on dev:
   - suite 1 (exploratory): Δ = $0.0194 [0.0109, 0.0320], router QR 0.956 at $0.00613;
   - suite 2 (secondary): Δ = −$0.00033 [−0.0029, 0.00003], not supported.
 - Cost prediction improves modestly and does not change any verdict.
-- Diagnosis (train): per-request cost is heavy-tailed (coefficient of variation 0.5–3.0).
+- Diagnosis (train): per-request cost is heavy-tailed (coefficient of variation 1.0–3.0 on suite 1, 0.5–1.5 on
+  suite 2).
   Completion tokens explain most of its variance for reasoning-heavy models (univariate
   R² ≥ 0.95, e.g. gpt-5, gemini-2.5-pro, glm-4.6). Output length is unknown before the call, so
   prompt-similarity neighbours carry little cost signal.
@@ -228,7 +234,7 @@ quality loss (87 % on test), while SimpleQA gains give back 63 %.
 
 **Conclusion.** The kNN prediction is barely better than chance at telling which models solve an
 HLE item. It over-estimates the cheap models it then picks. The pooled constraint lets those
-losses be offset elsewhere. More HLE data would not help (the learning curve is flat), and dev
+losses be offset elsewhere. More HLE data is unlikely to help much (Brier falls only 0.5 % from 50 % to 100 % of train), and dev
 shows no shift.
 
 **Statistical uncertainty.** Every CI is a paired, source-stratified cluster-bootstrap
