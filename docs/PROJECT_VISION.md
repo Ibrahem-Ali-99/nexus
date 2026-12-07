@@ -39,7 +39,7 @@ Individually, every capability above exists somewhere (see [COMPETITIVE_ANALYSIS
 
 1. **Quality as an explicit, monitored SLO** — the operator states "≥ 95 % of reference-model quality on this route"; the router's multiplier is certified on held-out calibration data with a stated confidence (Learn-then-Test), valid on average over traffic that resembles the calibration data, with per-task-family floors and online monitoring for drift. Competing routers mostly expose a cost/quality *knob* without a stated statistical meaning.
 2. **Constraints inside the optimiser** — privacy tier, region, budget, provider health, context length and capabilities are hard constraints of the same optimisation problem, and the same check governs every egress path (fallbacks, judges, embeddings, exporters), so no path can violate policy.
-3. **Tenant-specific evaluation loop** — the router's quality estimates are fitted on the tenant's own evaluation data (bootstrapped from public benchmarks), and router-policy changes are gated by regression tests in CI.
+3. **Self-hosted, tenant-specific evaluation loop** — the router's quality estimates are fitted on the tenant's own evaluation data (bootstrapped from public benchmarks) *without that data leaving the operator's infrastructure*, and router-policy changes are gated by regression tests in CI. Training a router on customer eval data is not itself novel (NotDiamond offers it as a hosted service); self-hosting, certification and gating are the difference.
 4. **Auditable decisions** — every request stores a routing decision record (candidates, predicted scores, constraints applied, choice, reason). This enables counterfactual analysis and explains behaviour to operators.
 
 **Falsification criterion.** Recent large-scale benchmarks (LLMRouterBench, RouterBench) report that many published routers do **not** beat a well-chosen single model. NEXUS must therefore show, on held-out data with confidence intervals, that its router beats the **non-routing convex hull** of single models (which includes the best single model) at the quality target — on public data *and* on a current-model reference workload. This is a go/no-go gate placed **before** online learned routing is built. If it fails, the project still delivers a policy-safe gateway and an honest evaluation harness, and the documentation will say so.
@@ -56,7 +56,7 @@ All values below are **targets** to be measured by the methodology in [EVALUATIO
 
 | Metric | Target |
 |---|---|
-| **Primary:** cost at α = 0.95 vs. non-routing convex hull (μ fixed on calibration split) | Lower cost with paired CI excluding 0 on ≥ 2 suites after Holm correction, including the current-model reference workload |
+| **Primary:** cost at α = 0.95 vs. non-routing convex hull (μ fixed on calibration split) | G1: lower cost with paired CI excluding 0 on ≥ 2 independent public suites after Holm correction; G2: the same on the current-model reference workload |
 | Cost reduction vs. reference-model routing at α = 0.95 (secondary) | Point estimate ≥ 40 % reported with its CI; the 40 % figure is an aspiration, not a claim, until the CI lower bound supports it |
 | Quality target honoured (E4 coverage) | ≥ 95 % of repeated calibrations meet α on test |
 | Gateway overhead, passthrough, small payload, p50 / p99 | ≤ 5 ms / ≤ 20 ms |

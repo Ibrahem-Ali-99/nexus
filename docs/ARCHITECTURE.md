@@ -136,12 +136,12 @@ erDiagram
   EVAL_ITEM ||--o| ITEM_EMBEDDING : "pgvector"
 ```
 
-Key tables (abbreviated; full DDL comes with M1/M5 migrations):
+Key tables (abbreviated; full DDL comes with the M1, M3b (`eval_*`) and M6 migrations — the M2 offline lab is file-based and has no Postgres dependency):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `tenant` | `id`, `name`, `default_classification`, `content_logging`, `retention_days` | |
-| `api_key` | `id`, `tenant_id`, `project_id`, `prefix`, `hash`, `scopes`, `expires_at`, `revoked_at` | Hash = HMAC-SHA-256 with server pepper (keys are high-entropy, so a slow KDF is unnecessary) |
+| `tenant` | `id`, `name`, `classification_floor`, `allowed_regions[]`, `content_logging`, `retention_days` | |
+| `api_key` | `id`, `tenant_id`, `project_id`, `prefix`, `hash`, `pepper_id`, `classification_floor`, `scopes`, `expires_at`, `revoked_at` | Hash = HMAC-SHA-256 with server pepper (keys are high-entropy, so a slow KDF is unnecessary) |
 | `model_deployment` | `id`, `tenant_id` (NULL = global), `provider`, `model`, `endpoint`, `privacy_tier`, `tier_attested_by`, `region`, `context_window`, `capabilities[]`, `max_concurrency`, `tpm_limit`, `enabled` | Global rows operator-only; tenant rows default tier `public` |
 | `price` | `deployment_id`, `input_per_mtok`, `output_per_mtok`, `cached_input_per_mtok`, `reasoning_per_mtok`, `effective_from` | Costs are recomputable historically |
 | `route` | `id`, `tenant_id`, `name`, `candidates[]`, `quality_target`, `reference_model`, `latency_slo_ms`, `output_cap_default`, `output_cap_max`, `allowed_regions[]`, `default_model`, `fallback_chain[]`, `policy_version_id` | |
@@ -249,7 +249,7 @@ flowchart TB
 | Component | Add when (measured) | Until then |
 |---|---|---|
 | ClickHouse | Sustained > ~50 RPS average (≈ 4 M rows/day, > 100 M rows within a month) **and** analytical queries p95 > 2 s on partitioned rollups, or Langfuse is adopted (it brings ClickHouse) | Postgres partitions + hourly rollup tables; compact decision records |
-| Kafka / Redpanda | Multiple independent consumers of the request stream or sustained > 5k events/s with durability needs | In-process buffer + Redis Streams |
+| Kafka / Redpanda | Multiple independent consumers of the request stream or sustained > 5k events/s with durability needs | In-process buffer + local spill file (ADR-006) |
 | Separate router service | Router needs GPU or a different runtime, or its latency budget forces isolation | In-process library |
 | Gateway rewrite in Go/Rust | NF-1 missed after profiling and optimisation | Python/uvicorn |
 | Kubernetes | Multi-node production deployment | Docker Compose |

@@ -22,6 +22,8 @@ flowchart LR
   M3a --> M4[M4 Reliability + budgets]
   G2 -->|supported| M5[M5 Online learned routing]
   M3a --> M5
+  M2 -.->|router interface| M3a
+  M4 --> M5
   M4 --> M6[M6 Multi-tenant governance]
   M5 --> M7[M7 Regression gate + shadow]
   M6 --> M7
@@ -40,7 +42,8 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 - M0.2 Ruff, mypy, pytest, Hypothesis, import-linter contracts (ARCHITECTURE §3); pre-commit with secret scanning.
 - M0.3 CI workflow (lint, types, tests, import contracts, dependency audit, image digest check); runs locally; no remote push until authorised.
 - M0.4 Compose skeleton with **digest-pinned** images: Postgres+pgvector, Redis, OTel Collector (with redaction processor), Prometheus, Grafana.
-- M0.5 Typed settings; `.env.example` placeholders only; resolve U-14 (Redis/Valkey).
+- M0.5 Typed settings; `.env.example` placeholders only; U-14 provisionally Valkey.
+- Task runner: `uv run python scripts/check.py` is the single cross-platform `check` entrypoint used locally and in CI.
 
 **Acceptance:** `check` target passes on a clean clone on Windows (Docker/WSL2) and Linux; Compose stack healthy.
 **DoD (all milestones):** see §4.
@@ -60,15 +63,16 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 **Risks:** SSE differences across servers; Python overhead (measured here).
 
 ### M2 — Offline routing lab (parallel with M1)
-- M2.1 Licence check (U-07); loaders for ≥ 1 public precomputed dataset into the canonical schema.
+- M2.1 Licence check (U-07); loaders for public precomputed datasets into the canonical schema (≥ 1 within the time-box; G1 needs ≥ 2). The lab is **file-based** (hash-verified downloads under `data/`, results under `benchmarks/results/`); no Postgres.
 - M2.2 Cross-dataset clustering/dedup; cluster-level train/dev/calib/test; dataset hashing; near-duplicate leakage test.
 - M2.3 Router interface (I/O-free) + baselines incl. non-routing convex hull, oracle frontier, rule router.
 - M2.4 kNN router with ESS-based support and prior smoothing.
 - M2.5 Learn-then-Test calibration; cluster bootstrap with in-resample recalibration; report generator.
-- M2.6 Experiments E1 (RouteLLM reproduction), E2 (public), E3, E4 (repeated-split coverage).
+- M2.6 Experiments E1 (RouteLLM reproduction; MF retrained from released data, no checkpoint loading), E2 (public), E3, E4 (repeated-split coverage).
+- **Time-box:** M2 in this authorisation covers M2.1–M2.5 plus E2 (and E4 if feasible) on one suite. E1, E3 and the second G1 suite are explicitly deferred if they do not fit; deferrals are reported, not hidden.
 
 **Acceptance:** each experiment reproducible from one command; reports with CIs and verdicts.
-**Gate G1:** E2 primary endpoint on public data. *Not supported* → stop learned-routing track; document; continue M3a/M4/M6/M7.
+**Gate G1:** E2 primary endpoint on ≥ 2 independent public suites (ROUTING §8). *Not supported* → stop learned-routing track; document; continue M3a/M4/M6/M7.
 
 ### M3a — Constraint routing and decision records (after M1)
 - Constraint filter RT-3a with classification precedence (TN-2) and regions (TN-6); egress invariant applied to embeddings and all adapter call sites (TN-7).

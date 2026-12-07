@@ -59,7 +59,7 @@ Every requirement has an ID referenced by the roadmap and tests. Numeric values 
 - **RT-10 (P1)** Small configurable exploration rate with logged propensities (enables OPE); off by default.
 
 ### 2.4 Caching (CA)
-- **CA-1 (P1)** Exact cache keyed by `(tenant, project, effective classification, route/model, normalized messages hash, params hash)`; only for `temperature == 0` or explicit opt-in, no tools. Entries store producing model + tier; constraints RT-3a are re-checked on hit. Values encrypted with the tenant's cache DEK; TTL ≤ tenant retention; tenant namespace purged on deletion. Cached responses replay as SSE when the client streams.
+- **CA-1 (P1)** Exact cache keyed by `(tenant, project, effective classification, route/model, HMAC(tenant cache key, normalized messages), params hash)` — keyed HMAC so a Redis compromise cannot confirm low-entropy prompts —; only for `temperature == 0` or explicit opt-in, no tools. Entries store producing model + tier; constraints RT-3a are re-checked on hit. Values encrypted with the tenant's cache DEK; TTL ≤ tenant retention; tenant namespace purged on deletion. Cached responses replay as SSE when the client streams.
 - **CA-2 (P2)** Semantic cache, opt-in, with measured false-hit rate and error-rate control.
 - **CA-3 (P1)** Bypass header; never shared across tenants.
 

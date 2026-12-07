@@ -35,7 +35,7 @@ $m \in \mathcal{E}(x)$ iff **all** hold:
 7. `region(m)` ∈ tenant/route `allowed_regions` (TN-6);
 8. predicted p95 latency $\hat\ell^{95}_m(x) \le L$ (soft-to-hard: applied only if at least one candidate satisfies it; otherwise the fastest eligible is kept and the decision is flagged).
 
-Constraints 1–7 are **never relaxed** — not by fallbacks, escalation, exploration, the route's `default_model`, low-support escalation, artefact-load failure, or cache hits; the default model is just another candidate. The same constraints govern **every** outbound call carrying tenant content, not only routing (judge, verifier, eval runs, embeddings, detectors, exporters — ADR-013, SECURITY §3). Invariants are tested by property-based tests (REQUIREMENTS RT-3, RL-2). If no candidate survives, the error is `503 upstream_unavailable` (with `Retry-After`) when all exclusions are transient (circuit, quota), otherwise `422 no_eligible_model`.
+Constraints 1–7 (REQUIREMENTS RT-3a/RT-3b) are **never relaxed** — not by fallbacks, escalation, exploration, the route's `default_model`, low-support escalation, artefact-load failure, or cache hits; the default model is just another candidate. The same constraints govern **every** outbound call carrying tenant content, not only routing (judge, verifier, eval runs, embeddings, detectors, exporters — ADR-013, SECURITY §3). Invariants are tested by property-based tests (REQUIREMENTS RT-3, RL-2). If no candidate survives, the error is `503 upstream_unavailable` (with `Retry-After`) when all exclusions are transient (circuit, quota), otherwise `422 no_eligible_model`.
 
 **Routes without labels.** A learned strategy needs labels $s_{i,m}$ for the route's actual candidate models. A candidate without an **admission evaluation** on the route's workload (EV-8) is scored only by its prior and is never chosen over the default on quality grounds; a route where no cheap candidate has labels behaves exactly like `static`. This is stated in the route status API so operators are not misled.
 
@@ -65,6 +65,9 @@ The **reference model** $r$ is the candidate with the highest quality on the `de
 2. Order the grid $\mu_1 > \mu_2 > \dots$ (most to least conservative).
 3. For each $\mu_j$ in order, test $H_0: D(\mu_j) < 0$ with a **one-sided** level-$\delta$ test ($\delta=0.05$; cluster bootstrap or t-based lower bound). Stop at the first non-rejection.
 4. $\mu^\*$ = the last rejected (passed) $\mu_j$. Fixed-sequence ordering controls the error over the whole sweep without Bonferroni.
+5. If even $\mu_1$ (the most conservative grid point, which must reproduce the reference policy) fails, **no μ is certified** and the route uses the reference model; this is reported, never silently relaxed.
+
+The procedure is generic over any ordered family of policies (most to least conservative); the hull and best-single baselines are certified by the same code. Randomised mixing between neighbouring grid points is only allowed between two *passed* points; the M2 lab uses deterministic grid points for the router.
 
 The resulting statement is: *with probability ≥ 1−δ over the calibration sample, the average quality of routed traffic is ≥ α × reference quality, provided future traffic is exchangeable with the calibration data.* It is an **average-over-traffic** guarantee, not per request, per tenant slice or under drift — which is why online monitoring (EV-5) and per-family floors (§5) exist.
 
@@ -126,7 +129,7 @@ Call the cheapest eligible model whose $\hat q$ exceeds a low bar; score the res
 ### F. Contextual bandit (P2, research)
 Thompson sampling over the kNN/MF posterior, restricted to $\mathcal{E}(x)$ and to candidates whose lower quality bound is within $\delta$ of the target. Rewards come from sparse, delayed judge sampling — hence research-grade.
 
-**Exploration and off-policy evaluation (P1 groundwork).** A deterministic argmax policy has propensity 1 for the chosen model and 0 for all others, so IPS/DR cannot evaluate any policy that disagrees with it. From M3 the active policy therefore supports a small, tenant-configurable exploration rate (softmax over $\mu q - \tilde c$ among models within a quality margin, with a minimum propensity floor), always inside $\mathcal{E}(x)$. Logged propensities enable clipped/self-normalised IPS and doubly-robust estimates, reported with effective sample size; OPE is declared **infeasible** below a pre-set minimum count of judged explored samples. Shadow mode (RT-5) measures *disagreement and predicted* cost/quality change only — realised quality of unchosen models is not observable online.
+**Exploration and off-policy evaluation (P1 groundwork).** A deterministic argmax policy has propensity 1 for the chosen model and 0 for all others, so IPS/DR cannot evaluate any policy that disagrees with it. From M5 the active policy therefore supports a small, tenant-configurable exploration rate (softmax over $\mu q - \tilde c$ among models within a quality margin, with a minimum propensity floor), always inside $\mathcal{E}(x)$. Logged propensities enable clipped/self-normalised IPS and doubly-robust estimates, reported with effective sample size; OPE is declared **infeasible** below a pre-set minimum count of judged explored samples. Shadow mode (RT-5) measures *disagreement and predicted* cost/quality change only — realised quality of unchosen models is not observable online.
 
 ### Pre-call confidence escalation (applies to B–D)
 If support $n_m(x) < n_{min}$ for every cheap candidate, or $\hat q_m - z\hat\sigma_m$ is below target, choose the route's `default_model` and log reason `low_support`. This is the cheapest form of "confidence-based escalation" and works with streaming.
@@ -155,7 +158,7 @@ If support $n_m(x) < n_{min}$ for every cheap candidate, or $\hat q_m - z\hat\si
 **Splits.** Items are first clustered (exact hash + embedding similarity at a pre-registered threshold validated by spot checks) and **whole clusters** are assigned once to:
 - `train` — kNN index, global priors $\bar s_m$, model fitting;
 - `dev` — hyperparameters ($k$, $\beta$, $T$, embedding model), isotonic calibration, best-single and reference selection;
-- `calib` — $\mu$ selection only (Learn-then-Test);
+- `calib` — the single certification step of each policy family only: $\mu$ for the router, and the equivalent selection step of baselines 4–5 (Learn-then-Test);
 - `test` — reporting only; a sealed final test set is touched once per release.
 
 Public datasets overlap in source benchmarks (e.g. MMLU, GSM8K appear in several), so cross-dataset deduplication precedes **leave-one-dataset-out** evaluation. Items whose cluster appears in a tenant's eval/test set are excluded from the global index used for that tenant. Regression-gate sets are refreshed periodically to prevent policies overfitting to them. Benchmark contamination of candidate models is a standing threat to validity.
@@ -187,7 +190,7 @@ flowchart LR
 2. **Reference** — always the reference model $r$ (highest `dev` quality).
 3. **Cheapest** — always the cheapest eligible model.
 4. **Best single model** — the cheapest single model $m$ whose one-sided lower bound on $D$ (§2.3, with $\pi\equiv m$) passes at level δ on `calib` — exactly the same confidence rule as the router (the baseline many routers fail to beat).
-5. **Non-routing convex hull** — the upper convex hull of single-model (cost, quality) points computed on `dev`/`calib` and evaluated on `test`; random mixing of two neighbouring hull models reaches any cost level. **This is the primary comparator**: a router that does not beat the hull adds no value over choosing models by price.
+5. **Non-routing convex hull** — the upper convex hull of single-model (mean cost, mean quality) points computed on `dev`; its policies are randomised mixtures of two neighbouring hull models (per-item expected cost and quality are computed analytically from the mixing weight, so no sampling noise). The mixture family is ordered from the reference model downward in cost and **certified on `calib` by the same Learn-then-Test procedure at α**; E2 compares the two certified policies' test costs and reports each one's achieved QR. **This is the primary comparator**: a router that does not beat the hull adds no value over choosing models by price.
 6. **Oracle frontier** — $\text{oracle}_\mu(x)=\arg\max_m \mu\,q(x,m) - \tilde c(x,m)$ using true labels, swept over μ (upper bound; used for regret).
 7. **RouteLLM-MF** — on its two-model slices.
 8. **Rule/complexity router** (algorithm A).
@@ -198,16 +201,16 @@ flowchart LR
 | ID | Question | Design | Success criterion (pre-registered) |
 |---|---|---|---|
 | E1 | Does our harness reproduce published results? | Re-run RouteLLM-MF on its released data | Within reported CI / ±2 pp of published APGR |
-| E2 | Does the kNN router beat the non-routing hull? | **Primary (pre-registered):** kNN vs convex-hull baseline on $C@\alpha$ (α = 0.95, μ* fixed on `calib`) per suite; Holm correction across suites. Other algorithms/baselines exploratory. Public data, K = 3–8, plus the current-model reference workload | Paired cluster-bootstrap CI of the cost difference excludes 0 in favour of kNN on ≥ 2 suites after Holm, **including the reference workload** |
+| E2 | Does the kNN router beat the non-routing hull? | **Primary (pre-registered):** kNN vs convex-hull baseline on $C@\alpha$ (α = 0.95, μ* fixed on `calib`) per suite; Holm correction across suites. A **suite** is one independent public precomputed routing dataset, analysed on its pooled test split (source benchmarks are bootstrap strata). Other algorithms, baselines and LODO folds are exploratory | **G1 (public data):** paired cluster-bootstrap 95 % CI of the cost difference excludes 0 in favour of kNN on ≥ 2 suites after Holm. **G2 (current models):** the same test on the reference workload alone at δ = 0.05 |
 | E3 | Sensitivity | Ablate embedding model, k, β, T, feature sets | Report; defaults chosen on `dev` only |
-| E4 | Is the quality target honoured? | **Repeated-split design:** R ≥ 200 times re-split calib/test by cluster, refit, re-run Learn-then-Test, record test $D(\mu^\*)$ on a large test split | Fraction of runs with $D\ge 0$ is ≥ 1−δ (Clopper-Pearson CI reported) **and** mean excess QR−α reported as the price of conservatism |
+| E4 | Is the quality target honoured? | **Repeated-split design:** R ≥ 200 times re-split calib/test by cluster (re-splits draw from the non-sealed calib∪test pool; train/dev and the sealed final test set stay fixed), refit, re-run Learn-then-Test, record test $D(\mu^\*)$ on a large test split | Point-estimate fraction of runs with test $D\ge 0$ is ≥ 1−δ (Clopper-Pearson CI reported alongside) **and** mean excess QR−α reported as the price of conservatism |
 | E5 | Cascade vs router | Offline: run an independent verifier over all cached cheap-model responses; latency simulated from provider profiles (public data has no latency) | Report cost/quality/simulated-latency trade-off; no prior expectation |
 | E6 | Cost of constraints | Frontier with privacy subset, stickiness on, latency SLO | Quantify cost premium of each constraint |
 | E7 | Health-aware routing | Replay with simulated outage/latency spikes on mock providers | SLO violations and cost vs health-blind router |
 | E8 | Online overhead | Benchmark decision latency at 1k/10k/50k index sizes | Meets NF-2 targets or triggers redesign |
 | E9 | Adaptation | Synthetic drift (swap a model's quality) with dual-ascent μ **at realistic sampling rates** (e.g. 1 % judged, ε_r paired reference) | Detection delay, recovery time, target violation duration; or a documented "infeasible at this volume" verdict |
 
-**Go/no-go basis.** The decision point in the roadmap uses E2 on the **current-model reference workload**, not only on public data (older models, older prices, mostly short-answer tasks). Public-data results validate the method; they do not establish savings on today's models. A frozen price snapshot is recorded per experiment.
+**Go/no-go basis.** G1 uses public suites only (method validation). G2 uses E2 on the **current-model reference workload**, not only public data (older models, older prices, mostly short-answer tasks). Public-data results validate the method; they do not establish savings on today's models. A frozen price snapshot is recorded per experiment.
 
 **Negative-result policy:** if E2 fails, the README states so, and the project positions the router as a policy-safe, auditable routing *framework* with an honest evaluation harness rather than claiming savings.
 

@@ -32,7 +32,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 
 ### ADR-006 No Kafka in MVP
 - **Decision:** In-process buffered, tenant-grouped batch writes; local append-only spill file when Postgres is slow or down, replayed on recovery. Usage records are **never dropped** (they are the budget ledger and billing record). Job-queue technology remains U-01.
-- **Consequences:** A hard crash can lose at most the unflushed in-memory buffer; reservations for those requests are settled by the lease sweeper (ADR-017). Revisit on the ARCHITECTURE §11 trigger.
+- **Consequences:** A hard crash can lose the unflushed in-memory *usage detail* (latency, token breakdown) for in-flight requests; their durable reservation rows (ADR-017) remain and are settled conservatively at the reserved amount by the lease sweeper, so budgets never under-count. Redis Streams are not used for usage. Revisit on the ARCHITECTURE §11 trigger.
 - **Revised:** v2 — the v1 "drop with counter" behaviour was rejected in review (budget and billing integrity).
 
 ### ADR-007 OpenTelemetry with pinned GenAI semantic conventions
@@ -43,12 +43,13 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 - **Decision:** Do not build a general trace UI; support exporting traces to Langfuse.
 
 ### ADR-009 kNN embedding router as first learned strategy
-- **Decision:** Prior-smoothed kNN (ROUTING_ENGINE_DESIGN §3B) first; logistic and MF next.
+- **Decision:** Prior-smoothed kNN (ROUTING_ENGINE_DESIGN §3B) first; logistic and MF are post-MVP (ADR-020).
 - **Rationale:** No training loop, interpretable, multi-model, instant updates.
 - **Consequences:** Memory grows with labelled data; difficulty may not be captured by embeddings — tested in E2/E3.
 
 ### ADR-010 Aggregate quality target with conservative calibration
-- **Decision:** Lagrangian rule with μ chosen by lower bootstrap bound; per-request mode also implemented. Default pending E4 (U-10).
+- **Decision:** Lagrangian rule with μ certified by Learn-then-Test fixed-sequence testing on the linear paired statistic (ROUTING_ENGINE_DESIGN §2.3); if no μ passes, the route uses the reference model. Per-request mode also implemented. Default pending E4 (U-10).
+- **Revised:** v2.1 — v1 text ("lower bootstrap bound") superseded.
 
 ### ADR-011 Semantic cache off by default
 - **Decision:** Exact cache in MVP; semantic cache opt-in, tenant-scoped, with measured false-hit rate (vCache-style error control).
@@ -70,7 +71,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 - **Decision:** No paid infrastructure; Terraform `validate/plan` only until explicitly approved.
 
 ### ADR-017 Postgres is the budget ledger; Redis counters are a rebuildable cache
-- **Decision:** Per-attempt reservations with request ID + lease; settlement against durable usage; sweeper for expired leases; Redis counters rebuilt from the ledger after restart/failover (epoch check). Hard budgets fail closed when Redis is unavailable. Output-cap policy per route defines worst-case cost when `max_tokens` is absent (incl. reasoning tokens).
+- **Decision:** Per-attempt reservations with request ID + lease; settlement against durable usage; sweeper for expired leases; Redis counters rebuilt from the ledger after restart/failover (epoch check). Hard budgets fail closed when Redis is unavailable. Output-cap policy per route defines worst-case cost when `max_tokens` is absent (incl. reasoning tokens), and the cap is **injected upstream** as `max_tokens`/`max_completion_tokens` so reserved ≥ actual holds. Each reservation row is written to Postgres **before** the upstream call (synchronous insert), so a gateway crash plus Redis failover cannot lose in-flight reservations.
 - **Rationale:** Redis-only counters reset on failover (async replication) and v1's single pre-loop reservation let fallbacks to pricier models run unreserved.
 
 ### ADR-018 Router policy artefacts are server-built, data-only and signed
@@ -90,7 +91,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 | ID | Question | Options | Needed by | How to resolve |
 |---|---|---|---|---|
 | U-01 | Job queue implementation (usage writes are decided by ADR-006; this is for worker jobs only) | Postgres `SKIP LOCKED` table (proposed) vs Redis Streams vs library | M3b | Prototype on worker load profile |
-| U-02 | Embedding model for routing | Small English vs multilingual sentence models; dims 384–768 | M5 (M2 for offline E3) | E3 quality + E8 latency |
+| U-02 | Embedding model for routing | Small English vs multilingual sentence models; dims 384–768 | M5 (**M2 provisional choice:** all-MiniLM-L6-v2 ONNX, Apache-2.0, SHA-256 pinned) | E3 quality + E8 latency |
 | U-03 | Judge model(s) and human-calibration budget | Open model served locally vs API judge; size of human-labelled subset | M3b (M2 uses existing labels) | Agreement study, ~100–200 items per task family |
 | U-04 | Console scope | Next.js console vs Grafana + CLI only | Post-MVP | Revisit after M7 usability |
 | U-05 | Langfuse bundled in Compose or documented only | — | M1 | Resource footprint check |
@@ -102,7 +103,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 | U-11 | ClickHouse adoption threshold | Exact numbers in ARCHITECTURE §11 | P2 deployment | Load tests |
 | U-12 | Data-plane rewrite | Keep Python vs Go/Rust | After M1 benchmark | NF-1 |
 | U-13 | Full market review | NotDiamond, Martian, Bifrost, Kong/Envoy AI Gateway, Cloudflare, Helicone | Before external positioning | Research pass |
-| U-14 | Redis vs Valkey | Licence and managed-service availability | M0 | Owner preference |
+| U-14 | Redis vs Valkey | Licence and managed-service availability | Before M1 | **Provisionally Valkey** (BSD-3, protocol-compatible) in the M0 Compose stack; owner may switch with no code impact |
 | U-15 | Terraform vs OpenTofu | Licence | P2 deployment | Owner preference |
 | U-16 | OpenAI Responses API support | Ingress compatibility vs Chat Completions only | Before M7 | Client demand survey |
 | U-17 | HTTP status for budget exhaustion | 429 (OpenAI-SDK-retryable, quota semantics) vs 402 | M4 | SDK retry behaviour check |
@@ -150,3 +151,5 @@ Independent reviews were run on 2026-12-07 against the v1 documents by three rea
 | Arch | Responses API importance | Deferred | U-16 |
 
 No finding was rejected; several were narrowed (e.g. per-subject erasure and OIDC moved to P2 rather than MVP).
+
+**v2.1 verification review (2026-12-07, before M0).** A focused architecture-agent pass verified the log above. Residual gaps fixed in v2.1: G1 criterion made evaluable (suite = independent public dataset; reference workload moved to G2); hull operating point certified by the same Learn-then-Test procedure; ADR-010 updated, "no μ passes" rule, mixing restricted to passed points; calib usage for baselines stated; M2 declared file-based (eval tables move to M3b); M2 dependencies and task runner added to TECH_STACK; SSRF allowance path for operator deployments; roadmap edges M2→M3a and M4→M5; exploration starts in M5; reservation durability and output-cap injection added to ADR-017; ADR-006/ARCH/TECH_STACK spill-file consistency; ADR-009 stale text; `api_key.pepper_id`, tenant `allowed_regions`/classification floor; keyed-HMAC cache key; E4 re-split pool. Open but non-blocking for M0/M2: per-family multipliers need a serve-time family signal (ML4, revisit in M5); 64k-token tokenizer counting should run off the event loop (A5, M1).

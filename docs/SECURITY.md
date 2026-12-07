@@ -68,7 +68,7 @@ Property tests assert "no egress below classification or outside region" at **ev
 Single HTTP client used for all outbound calls:
 - `follow_redirects=False`; `trust_env=False` (ignore proxy env vars).
 - Resolve → validate → connect to the **pinned IP** on every new connection (including pool reconnects), preserving SNI/Host; prevents DNS rebinding.
-- Reject loopback, private, link-local, CGNAT, unspecified (`0.0.0.0`, `::`), IPv4-mapped IPv6 and non-canonical IP encodings, cloud metadata (`169.254.169.254`, `fd00:ec2::254`) and cluster CIDRs. Private-range allowances are **operator-only and per tenant**.
+- Reject loopback, private, link-local, CGNAT, unspecified (`0.0.0.0`, `::`), IPv4-mapped IPv6 and non-canonical IP encodings, cloud metadata (`169.254.169.254`, `fd00:ec2::254`) and cluster CIDRs. Private/loopback allowances are **operator-only**: operator-registered global deployments (e.g. in-cluster vLLM, local Ollama in development) may allow-list specific private endpoints; per-tenant allowances apply only to tenant BYO deployments.
 - Upstream error bodies are not echoed to clients (prevents readable SSRF and key leakage).
 - BYO endpoints egress through a separate egress proxy with its own network policy (production topology).
 

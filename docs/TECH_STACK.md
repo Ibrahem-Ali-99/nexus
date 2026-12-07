@@ -14,7 +14,7 @@ Legend: **Adopt (MVP)** · **Adopt later** (with trigger) · **Integrate optiona
 | **PostgreSQL 16/17 + pgvector** | Adopt (MVP) | One durable store for config, usage, decisions, eval data and vectors; RLS for tenancy; partitioning for logs (ADR-004). | Separate vector DB (Qdrant) — unnecessary at expected scale; online kNN index is in-memory anyway. |
 | **Redis (or Valkey)** | Adopt (MVP) | Atomic rate limits and budget counters (Lua) as a rebuildable cache of the Postgres ledger (ADR-017), circuit/quota/health state, config-invalidation pub/sub, encrypted exact cache (ADR-005). Valkey is a licence-friendly drop-in if preferred (U-14). | Postgres-only counters (too slow/contended for hot path). |
 | **ClickHouse** | Adopt later | Excellent for analytics at scale; unnecessary below trigger in ARCHITECTURE §11. Langfuse brings its own if adopted. | Postgres + rollups (MVP). |
-| **Kafka** | Reject for now | No multi-consumer streaming need; adds significant ops burden (ADR-006). | In-process buffer + Redis Streams; Redpanda if trigger fires. |
+| **Kafka** | Reject for now | No multi-consumer streaming need; adds significant ops burden (ADR-006). | In-process buffer + local spill file (ADR-006); Redpanda if trigger fires. |
 | **vLLM** | Integrate | Self-hosted serving for `restricted` tier via OpenAI-compatible API; no code coupling. | Ollama for local CPU dev; TGI/SGLang equally viable through same adapter. |
 | **OpenTelemetry** | Adopt (MVP) | Vendor-neutral traces/metrics; GenAI semconv still Development → pin and isolate mapping (ADR-007). | Vendor SDKs (lock-in). |
 | **Prometheus + Grafana** | Adopt (MVP) | Standard metrics/alerting; dashboards as code. | Managed equivalents in production. |
@@ -28,7 +28,10 @@ Legend: **Adopt (MVP)** · **Adopt later** (with trigger) · **Integrate optiona
 | **Ruff, mypy (strict on core modules), pytest, Hypothesis** | Adopt (M0) | Lint/format, types, tests, property tests for invariants. | pyright instead of mypy (either acceptable). |
 | **import-linter** | Adopt (M0) | Enforces module boundaries in ARCHITECTURE §3. | Custom checks. |
 | **Local embedding: ONNX Runtime + small sentence-embedding model** | Adopt (M2 offline, M5 online) | CPU-only, low-latency embeddings in-process; model choice by experiment E3/E8 (U-02). | Remote embedding API (adds 50 ms+ and egress of content — conflicts with privacy tiers). |
-| **scikit-learn / numpy** | Adopt (M2) | Logistic models, isotonic calibration, bootstrap. | — |
+| **numpy / scipy** | Adopt (M2) | Vectorised kNN, bootstrap, exact binomial (Clopper-Pearson) and t-based bounds. scikit-learn deferred until logistic/isotonic models (P2). | — |
+| **onnxruntime + tokenizers** | Adopt (M2) | Local CPU sentence embeddings from an SHA-256-pinned ONNX model file fetched once by a verified script (never at runtime). | sentence-transformers/torch (heavy, pickle-based checkpoints) |
+| **Data loading** | stdlib `json`/`tarfile` (M2) | LLMRouterBench ships JSON in a tarball; no `datasets`/pyarrow needed yet. | HF `datasets` |
+| **Task runner** | `scripts/check.py` via `uv run` (M0) | Cross-platform (Windows/Linux), single entrypoint for local and CI checks. | make (not on Windows), nox (extra dependency) |
 | **Presidio** | Integrate (post-MVP) | PII detection; model files pinned and baked, no runtime download (ADR-018). | Cloud DLP APIs (conflict with privacy tiers). |
 | **Prompt-injection classifier (open model)** | Integrate (post-MVP) | Served locally; choice by measured TPR/FPR. | Commercial APIs. |
 | **k6 or Locust** | Adopt (M1/M4) | Load and overhead benchmarks. | wrk/vegeta (lower-level). |

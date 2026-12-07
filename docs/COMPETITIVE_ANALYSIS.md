@@ -17,7 +17,12 @@
 | **MLflow AI Gateway** | Gateway in MLOps platform | Yes (Apache-2.0) | Percentage traffic splitting, fallback chains | MLflow GenAI evaluation (separate module) | Good for A/B splits; no learned routing. |
 | **OpenTelemetry GenAI semconv** | Standard | Yes | — | — | **Still "Development" status**; moved to `semantic-conventions-genai` repo in 2026. NEXUS must pin a version and isolate attribute mapping. |
 
-Additional products noted but **not researched in depth** for this plan: NotDiamond (custom router training — likely the closest commercial competitor to NEXUS's tenant-specific routing), Martian, Bifrost (Go gateway, low overhead), Kong AI Gateway, Envoy AI Gateway, Cloudflare AI Gateway, Helicone, Redis LangCache, Arize Phoenix. These should be reviewed before any external positioning claims (tracked as U-13 in [DECISIONS.md](DECISIONS.md)).
+| **NotDiamond** | Hosted router + custom-router training | No (hosted API, SDK) | Pretrained router; **custom routers trained on the customer's evaluation data** (prompt + per-model score/response columns; ≤ 10k samples / 5 MB per job; retrain by resubmitting all data); custom models allowed via their eval results | Docs/W&B cookbook evaluate custom router vs best single model on a held-out split | **Closest competitor to NEXUS's tenant-specific routing.** Data is uploaded to the vendor; no documented calibrated quality-target guarantee or policy-constraint enforcement **(unverified beyond public docs)**. Powered OpenRouter's original auto router. |
+| **Martian** | Hosted router + gateway | No | Per-prompt model router balancing quality and cost; gateway to 200+ models | No independent benchmark found; vendor claims only | Authors of RouterBench. Savings claims unverified. |
+
+Additional products noted but **not researched in depth**: Bifrost (Go gateway, low overhead), Kong AI Gateway, Envoy AI Gateway, Cloudflare AI Gateway, Helicone, Redis LangCache, Arize Phoenix (U-13, narrowed).
+
+**Effect on positioning (2026-12-07 update).** NotDiamond already offers "train a router on your own eval data", so NEXUS must **not** claim tenant-specific router training as novel. The remaining differentiation is: (1) a *certified* average-quality target with stated confidence (Learn-then-Test) and per-family floors; (2) policy constraints (privacy tier, region, budget) enforced inside routing and on every egress path; (3) self-hosted operation — training data and prompts never leave the operator's infrastructure; (4) auditable per-request decision records; (5) published, reproducible evaluation against the non-routing hull. Sources: [NotDiamond custom router training](https://docs.notdiamond.ai/docs/router-training-quickstart), [W&B Weave × NotDiamond cookbook](https://docs.wandb.ai/weave/cookbooks/notdiamond_custom_routing), [Martian on LLM Reference](https://www.llmreference.com/router/martian), [Archestra × Martian](https://archestra.ai/blog/martian-with-archestra).
 
 ## 2. Detailed findings
 
@@ -88,6 +93,7 @@ Sources: [Redis LangCache concepts](https://redis.io/docs/latest/develop/ai/lang
 | Explicit quality SLO with calibrated threshold and online drift monitoring | Reviewed routers expose tiers/knobs/classifiers; none reviewed documents a calibrated quality target with monitoring | Medium — NotDiamond/Martian not reviewed |
 | Privacy/budget/health constraints enforced *inside* routing and fallback | Gateways implement these as separate config features; no reviewed product documents a "fallback never widens privacy tier" invariant | Medium |
 | Router regression gating in CI on tenant eval sets | Eval platforms (Langfuse/LangSmith) evaluate apps, not router policies; LiteLLM has shadow evaluations | Medium-low — partially exists |
+| Self-hosted training on tenant eval data | NotDiamond trains custom routers on uploaded eval data (hosted); no reviewed self-hosted equivalent with policy constraints | Medium — the capability exists, only the deployment model differs |
 | Per-request auditable decision record | OpenRouter exposes a reason header; others log the chosen model | Medium |
 | Self-hosted, small-dependency gateway | LiteLLM's supply-chain incidents create real demand for a minimal, auditable alternative | Medium |
 
