@@ -18,6 +18,22 @@ services:
       timeout: 3s
       retries: 20
 
+  # Transaction-mode pooler in front of Postgres. The gateway connects through it as the
+  # non-owner role nexus_app (created by the migration CLI), so the isolation suite exercises
+  # the same pooled-connection reuse as production (NF-7).
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    environment:
+      DATABASE_URL: postgres://nexus_app:${NEXUS_APP_DB_PASSWORD:?set NEXUS_APP_DB_PASSWORD in .env}@postgres:5432/nexus
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "2000"
+      DEFAULT_POOL_SIZE: "20"
+      MAX_PREPARED_STATEMENTS: "0"
+    ports: ["127.0.0.1:${NEXUS_PGBOUNCER_PORT:-6432}:5432"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
   valkey:  # Redis-protocol compatible; provisional choice for U-14
     image: valkey/valkey:8.1-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
     command: ["valkey-server", "--appendonly", "yes", "--appendfsync", "everysec"]

@@ -39,3 +39,4 @@ benchmarks/scratch/
 Thumbs.db
 .idea/
 .vscode/
+data/spill/

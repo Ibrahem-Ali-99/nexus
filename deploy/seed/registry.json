@@ -1,0 +1,58 @@
+{
+  "_comment": "Versioned registry seed (PV-5, P0). Mock prices are synthetic test values, not provider prices. Global deployments are operator-managed.",
+  "tenants": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "default",
+      "classification_floor": "public",
+      "allowed_regions": [],
+      "projects": [{"id": "00000000-0000-4000-8000-0000000000a1", "name": "default"}]
+    }
+  ],
+  "deployments": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "alias": "mock/echo",
+      "provider": "openai_compatible",
+      "upstream_model": "mock-echo",
+      "endpoint": "http://127.0.0.1:9100/v1",
+      "privacy_tier": "restricted",
+      "tier_attested_by": "operator (local mock, no egress)",
+      "region": "local",
+      "context_window": 32768,
+      "max_output_tokens": 4096,
+      "capabilities": ["tools", "seed", "response_format", "logprobs", "n"],
+      "allow_private_network": true,
+      "prices": [{"effective_from": "2026-01-01T00:00:00+00:00", "input_per_mtok": "1.00", "output_per_mtok": "2.00"}]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "alias": "mock/public-eu",
+      "provider": "openai_compatible",
+      "upstream_model": "mock-echo",
+      "endpoint": "http://127.0.0.1:9100/v1",
+      "privacy_tier": "public",
+      "region": "eu",
+      "context_window": 8192,
+      "max_output_tokens": 1024,
+      "capabilities": [],
+      "allow_private_network": true,
+      "prices": [{"effective_from": "2026-01-01T00:00:00+00:00", "input_per_mtok": "0.10", "output_per_mtok": "0.20"}]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "alias": "ollama/qwen2.5-0.5b",
+      "provider": "openai_compatible",
+      "upstream_model": "qwen2.5:0.5b",
+      "endpoint": "http://127.0.0.1:11434/v1",
+      "privacy_tier": "restricted",
+      "tier_attested_by": "operator (local Ollama, no egress)",
+      "region": "local",
+      "context_window": 32768,
+      "max_output_tokens": 2048,
+      "capabilities": ["tools", "seed", "response_format"],
+      "allow_private_network": true,
+      "prices": [{"effective_from": "2026-01-01T00:00:00+00:00", "input_per_mtok": "0", "output_per_mtok": "0"}]
+    }
+  ]
+}

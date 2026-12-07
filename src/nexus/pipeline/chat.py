@@ -1,0 +1,644 @@
+"""Chat-completion request lifecycle (ARCHITECTURE §4) as explicit stages.
+
+parse → classify → registry → constraint filter (RT-3a) → routing strategy (RT-1) → egress
+permit (TN-7) → upstream call → usage, cost, decision record, metrics.
+
+The pipeline depends on the :class:`~nexus.routing.strategy.RoutingStrategy` protocol only, so
+any strategy (static today; rule/cheapest/learned later) plugs in without gateway changes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Protocol
+
+import anyio
+from opentelemetry import trace
+
+from nexus.auth.principal import Principal
+from nexus.metering.cost import cost_usd, estimate_text_tokens, message_characters
+from nexus.metering.ledger import DecisionRecord, UsageRecord
+from nexus.pipeline import errors
+from nexus.pipeline.drain import Drain
+from nexus.pipeline.errors import GatewayError
+from nexus.pipeline.request import ChatRequest, parse_chat_request
+from nexus.policy.classification import effective_classification
+from nexus.policy.constraints import Requirements, filter_candidates
+from nexus.policy.registry import Deployment
+from nexus.providers.egress import EgressDeniedError, EgressPermit
+from nexus.providers.types import (
+    ProviderAdapter,
+    StreamChunk,
+    UpstreamError,
+    UpstreamErrorKind,
+    UpstreamStream,
+    Usage,
+)
+from nexus.routing.strategy import Candidate, Decision, RoutingRequest, RoutingStrategy
+from nexus.telemetry import tracing
+from nexus.telemetry.metrics import GatewayMetrics
+from nexus.tiers import PrivacyTier
+
+log = logging.getLogger("nexus.pipeline")
+
+
+class DeploymentSource(Protocol):
+    async def deployments(self, tenant_id: uuid.UUID) -> dict[str, Deployment]: ...
+
+
+class UsageSink(Protocol):
+    def submit(self, record: UsageRecord) -> None: ...
+
+
+# Stream events; the API layer frames them as SSE.
+@dataclass(frozen=True)
+class Data:
+    payload: bytes
+
+
+@dataclass(frozen=True)
+class Heartbeat:
+    pass
+
+
+@dataclass(frozen=True)
+class Done:
+    pass
+
+
+StreamEvent = Data | Heartbeat | Done
+
+
+@dataclass
+class Prepared:
+    request_id: uuid.UUID
+    started: float  # perf_counter at request arrival
+    ts: datetime
+    principal: Principal
+    request: ChatRequest
+    deployment: Deployment
+    permit: EgressPermit
+    decision: DecisionRecord
+    input_characters: int
+
+
+@dataclass(frozen=True)
+class CompletionResult:
+    body: dict[str, Any]
+    headers: dict[str, str]
+
+
+@dataclass(frozen=True)
+class StreamResult:
+    headers: dict[str, str]
+    events: AsyncGenerator[StreamEvent, None]
+
+
+@dataclass
+class _Outcome:
+    status: str = "ok"
+    http_status: int = 200
+    error_code: str | None = None
+    usage: Usage | None = None
+    ttft: float | None = None
+    upstream_seconds: float = 0.0
+    client_seconds: float = 0.0  # time blocked handing chunks to the client
+
+
+class ChatPipeline:
+    def __init__(
+        self,
+        *,
+        registry: DeploymentSource,
+        strategy: RoutingStrategy,
+        adapters: Mapping[str, ProviderAdapter],
+        ledger: UsageSink,
+        metrics: GatewayMetrics,
+        drain: Drain,
+        secret: Callable[[str], str | None],
+        heartbeat_seconds: float,
+    ) -> None:
+        self._registry = registry
+        self._strategy = strategy
+        self._adapters = adapters
+        self._ledger = ledger
+        self._metrics = metrics
+        self._drain = drain
+        self._secret = secret
+        self._heartbeat = heartbeat_seconds
+
+    # Stage 1-6: everything before the upstream call ----------------------------------------
+    async def prepare(
+        self, principal: Principal, body: object, *, request_id: uuid.UUID, started: float
+    ) -> Prepared:
+        ts = datetime.now(UTC)
+        model = body.get("model") if isinstance(body, dict) else None
+        stream = bool(body.get("stream")) if isinstance(body, dict) else False
+        decision: DecisionRecord | None = None
+        try:
+            request = parse_chat_request(body)
+            classification = effective_classification(
+                principal.classification_floor, request.requested_classification
+            )
+            deployments = await self._registry.deployments(principal.tenant_id)
+            characters = message_characters(request.upstream_body.get("messages"))
+            requirements = Requirements(
+                classification=classification,
+                allowed_regions=principal.allowed_regions,
+                key_allowed_models=principal.allowed_models,
+                capabilities=request.capabilities,
+                estimated_input_tokens=estimate_text_tokens(characters),
+                requested_output_tokens=request.requested_output_tokens,
+            )
+            eligible, excluded = filter_candidates(deployments.values(), requirements)
+            routed = self._strategy.decide(
+                RoutingRequest(requested=request.model),
+                [_candidate(d) for d in eligible],
+            )
+            decision = _decision_record(routed, principal, request, classification, excluded)
+            self._metrics.routing.labels(routed.strategy, routed.reason_code).inc()
+            if routed.chosen is None:
+                raise errors.no_eligible_model()
+            deployment = deployments[routed.chosen]
+            permit = self._permit(deployment, classification, principal.allowed_regions)
+        except GatewayError as error:
+            self._record_rejection(
+                principal=principal,
+                request_id=request_id,
+                started=started,
+                ts=ts,
+                model=str(model or "")[:256],
+                stream=stream,
+                error=error,
+                decision=decision,
+            )
+            raise
+        return Prepared(
+            request_id=request_id,
+            started=started,
+            ts=ts,
+            principal=principal,
+            request=request,
+            deployment=deployment,
+            permit=permit,
+            decision=decision,
+            input_characters=characters,
+        )
+
+    def _permit(
+        self, deployment: Deployment, classification: PrivacyTier, allowed_regions: tuple[str, ...]
+    ) -> EgressPermit:
+        api_key = None
+        if deployment.api_key_env:
+            api_key = self._secret(deployment.api_key_env)
+            if not api_key:
+                log.error(
+                    "deployment credential is not configured",
+                    extra={"nexus": {"deployment": deployment.alias}},
+                )
+                raise errors.upstream_unavailable()
+        try:
+            return EgressPermit(
+                endpoint=deployment.endpoint,
+                upstream_model=deployment.upstream_model,
+                deployment_tier=deployment.privacy_tier,
+                deployment_region=deployment.region,
+                classification=classification,
+                allowed_regions=allowed_regions,
+                allow_private_network=deployment.allow_private_network,
+                api_key=api_key,
+            )
+        except EgressDeniedError as error:
+            # The constraint filter already excluded such deployments; reaching this means a
+            # bug or a misconfigured endpoint. Fail closed.
+            log.error("egress permit refused", extra={"nexus": {"deployment": deployment.alias}})
+            raise errors.no_eligible_model() from error
+
+    def _adapter(self, deployment: Deployment) -> ProviderAdapter:
+        adapter = self._adapters.get(deployment.provider)
+        if adapter is None:
+            log.error("no adapter for provider", extra={"nexus": {"provider": deployment.provider}})
+            raise errors.upstream_unavailable()
+        return adapter
+
+    # Stage 7a: non-streaming ---------------------------------------------------------------
+    async def complete(self, prepared: Prepared) -> CompletionResult:
+        outcome = _Outcome()
+        with tracing.tracer().start_as_current_span("nexus.chat") as span:
+            _span_request(span, prepared)
+            began = time.perf_counter()
+            try:
+                completion = await self._adapter(prepared.deployment).complete(
+                    prepared.permit, prepared.request.upstream_body
+                )
+            except UpstreamError as error:
+                outcome.upstream_seconds = time.perf_counter() - began
+                mapped = _map_upstream(error)
+                outcome.status, outcome.http_status, outcome.error_code = (
+                    "upstream_error",
+                    mapped.status,
+                    mapped.code,
+                )
+                outcome.usage = Usage(0, 0, estimated=True)
+                self._finish(prepared, outcome)
+                raise mapped from error
+            except GatewayError as error:
+                outcome.status, outcome.http_status, outcome.error_code = (
+                    "rejected",
+                    error.status,
+                    error.code,
+                )
+                self._finish(prepared, outcome)
+                raise
+            except asyncio.CancelledError:
+                outcome.upstream_seconds = time.perf_counter() - began
+                outcome.status, outcome.http_status, outcome.error_code = (
+                    "cancelled",
+                    499,
+                    "client_disconnected",
+                )
+                outcome.usage = Usage(
+                    estimate_text_tokens(prepared.input_characters), 0, estimated=True
+                )
+                self._finish(prepared, outcome)
+                raise
+            outcome.upstream_seconds = time.perf_counter() - began
+            outcome.usage = completion.usage or _estimate_completion(prepared, completion.body)
+            outcome.ttft = time.perf_counter() - prepared.started
+            cost = self._finish(prepared, outcome)
+            span.set_attribute(tracing.GEN_AI_INPUT_TOKENS, outcome.usage.input_tokens)
+            span.set_attribute(tracing.GEN_AI_OUTPUT_TOKENS, outcome.usage.output_tokens)
+        headers = _headers(prepared) | {"x-nexus-cost-usd": f"{cost:.9f}"}
+        return CompletionResult(body=completion.body, headers=headers)
+
+    # Stage 7b: streaming -------------------------------------------------------------------
+    async def open_stream(self, prepared: Prepared) -> StreamResult:
+        """Open the upstream stream; errors before the first byte become HTTP errors."""
+        outcome = _Outcome()
+        began = time.perf_counter()
+        try:
+            upstream = await self._adapter(prepared.deployment).open_stream(
+                prepared.permit, prepared.request.upstream_body
+            )
+        except UpstreamError as error:
+            outcome.upstream_seconds = time.perf_counter() - began
+            mapped = _map_upstream(error)
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "upstream_error",
+                mapped.status,
+                mapped.code,
+            )
+            outcome.usage = Usage(0, 0, estimated=True)
+            self._finish(prepared, outcome)
+            raise mapped from error
+        except GatewayError as error:
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "rejected",
+                error.status,
+                error.code,
+            )
+            self._finish(prepared, outcome)
+            raise
+        except asyncio.CancelledError:
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "cancelled",
+                499,
+                "client_disconnected",
+            )
+            outcome.usage = Usage(
+                estimate_text_tokens(prepared.input_characters), 0, estimated=True
+            )
+            self._finish(prepared, outcome)
+            raise
+        outcome.upstream_seconds = time.perf_counter() - began
+        return StreamResult(
+            headers=_headers(prepared), events=self._relay(prepared, upstream, outcome)
+        )
+
+    async def _relay(  # noqa: PLR0912, PLR0915 (one linear relay loop reads best in one place)
+        self, prepared: Prepared, upstream: UpstreamStream, outcome: _Outcome
+    ) -> AsyncGenerator[StreamEvent, None]:
+        iterator = upstream.__aiter__()
+        pending: asyncio.Future[StreamChunk] | None = None
+        content_chunks = 0
+        finished = False
+        wants_usage = prepared.request.client_wants_usage
+        try:
+            while True:
+                began = time.perf_counter()
+                if outcome.ttft is None:
+                    # Waiting for the first token: heartbeat comments keep proxies from timing
+                    # out the idle connection (GW-10).
+                    pending = asyncio.ensure_future(anext(iterator))
+                    while True:
+                        done, _ = await asyncio.wait({pending}, timeout=self._heartbeat)
+                        if done:
+                            break
+                        outcome.upstream_seconds += time.perf_counter() - began
+                        if self._drain.expired():
+                            raise _DrainTimeoutError
+                        yield Heartbeat()
+                        began = time.perf_counter()
+                    future, pending = pending, None
+                    try:
+                        chunk = future.result()
+                    except StopAsyncIteration:
+                        break
+                else:
+                    try:
+                        chunk = await anext(iterator)
+                    except StopAsyncIteration:
+                        break
+                now = time.perf_counter()
+                outcome.upstream_seconds += now - began
+                if chunk.usage is not None:
+                    outcome.usage = chunk.usage
+                if chunk.has_content:
+                    content_chunks += 1
+                if outcome.ttft is None and (chunk.has_content or not chunk.is_usage_only):
+                    outcome.ttft = now - prepared.started
+                    self._metrics.ttft.labels(prepared.deployment.alias).observe(outcome.ttft)
+                payload = chunk.raw
+                if chunk.usage is not None and not wants_usage:
+                    if chunk.is_usage_only:
+                        continue  # GW-9: requested upstream for metering, not for the client
+                    payload = _without_usage(payload)
+                handed = time.perf_counter()
+                yield Data(payload)
+                outcome.client_seconds += time.perf_counter() - handed
+                if self._drain.expired():
+                    raise _DrainTimeoutError
+            finished = True
+            yield Done()
+        except UpstreamError as error:
+            outcome.status, outcome.http_status = "upstream_error", 200
+            outcome.error_code = "upstream_stream_failed"
+            yield Data(_stream_error("upstream_stream_failed", error.kind))
+            yield Done()
+        except _DrainTimeoutError:
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "upstream_error",
+                200,
+                "server_shutting_down",
+            )
+            yield Data(_stream_error("server_shutting_down", None))
+            yield Done()
+        finally:
+            with anyio.CancelScope(shield=True):
+                await _close_upstream(pending, iterator, upstream)
+            if not finished and outcome.status == "ok":
+                outcome.status, outcome.http_status, outcome.error_code = (
+                    "cancelled",
+                    499,
+                    "client_disconnected",
+                )
+            if outcome.usage is None:  # no provider usage (cancel, failure, or not sent)
+                outcome.usage = Usage(
+                    estimate_text_tokens(prepared.input_characters),
+                    content_chunks,
+                    estimated=True,
+                )
+            self._finish(prepared, outcome)
+
+    # Accounting ----------------------------------------------------------------------------
+    def _finish(self, prepared: Prepared, outcome: _Outcome) -> Decimal:
+        usage = outcome.usage or Usage(0, 0, estimated=True)
+        price = prepared.deployment.price
+        cost = (
+            cost_usd(
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
+                input_per_mtok=price.input_per_mtok,
+                output_per_mtok=price.output_per_mtok,
+                reasoning_per_mtok=price.reasoning_per_mtok,
+            )
+            if price is not None
+            else Decimal(0)
+        )
+        latency = time.perf_counter() - prepared.started
+        overhead = max(latency - outcome.upstream_seconds - outcome.client_seconds, 0.0)
+        alias = prepared.deployment.alias
+        stream = "true" if prepared.request.stream else "false"
+        self._metrics.requests.labels(alias, outcome.status, stream).inc()
+        self._metrics.latency.labels(stream).observe(latency)
+        self._metrics.overhead.labels(stream).observe(overhead)
+        self._metrics.tokens.labels(alias, "input").inc(usage.input_tokens)
+        self._metrics.tokens.labels(alias, "output").inc(usage.output_tokens)
+        self._metrics.cost.labels(alias).inc(float(cost))
+        principal = prepared.principal
+        self._ledger.submit(
+            UsageRecord(
+                id=prepared.request_id,
+                ts=prepared.ts,
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                api_key_id=principal.api_key_id,
+                model_alias=alias,
+                deployment_id=prepared.deployment.id,
+                stream=prepared.request.stream,
+                status=outcome.status,
+                http_status=outcome.http_status,
+                error_code=outcome.error_code,
+                in_tokens=usage.input_tokens,
+                out_tokens=usage.output_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
+                usage_estimated=usage.estimated,
+                cost_usd=cost,
+                ttft_ms=None if outcome.ttft is None else outcome.ttft * 1000,
+                latency_ms=latency * 1000,
+                upstream_ms=outcome.upstream_seconds * 1000,
+                trace_id=_trace_id(),
+                decision=prepared.decision,
+            )
+        )
+        log.info(
+            "request",
+            extra={
+                "nexus": {
+                    "request_id": str(prepared.request_id),
+                    "tenant_id": str(principal.tenant_id),
+                    "model": alias,
+                    "stream": prepared.request.stream,
+                    "status": outcome.status,
+                    "http_status": outcome.http_status,
+                    "error_code": outcome.error_code,
+                    "latency_ms": round(latency * 1000, 3),
+                    "overhead_ms": round(overhead * 1000, 3),
+                }
+            },
+        )
+        return cost
+
+    def _record_rejection(
+        self,
+        *,
+        principal: Principal,
+        request_id: uuid.UUID,
+        started: float,
+        ts: datetime,
+        model: str,
+        stream: bool,
+        error: GatewayError,
+        decision: DecisionRecord | None,
+    ) -> None:
+        latency = time.perf_counter() - started
+        self._metrics.requests.labels("", "rejected", "true" if stream else "false").inc()
+        self._ledger.submit(
+            UsageRecord(
+                id=request_id,
+                ts=ts,
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                api_key_id=principal.api_key_id,
+                model_alias=model,
+                deployment_id=None,
+                stream=stream,
+                status="rejected",
+                http_status=error.status,
+                error_code=error.code,
+                in_tokens=0,
+                out_tokens=0,
+                reasoning_tokens=None,
+                usage_estimated=False,
+                cost_usd=Decimal(0),
+                ttft_ms=None,
+                latency_ms=latency * 1000,
+                upstream_ms=None,
+                trace_id=_trace_id(),
+                decision=decision,
+            )
+        )
+
+
+async def _close_upstream(
+    pending: asyncio.Future[StreamChunk] | None,
+    iterator: AsyncIterator[StreamChunk],
+    upstream: UpstreamStream,
+) -> None:
+    """Release the upstream connection; closing the response cancels the request (GW-8)."""
+    if pending is not None and not pending.done():
+        pending.cancel()
+        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, UpstreamError):
+            await pending
+    closer = getattr(iterator, "aclose", None)
+    if closer is not None:
+        # Already closed, or failed while closing: the response is closed below regardless.
+        with contextlib.suppress(RuntimeError, UpstreamError):
+            await closer()
+    await upstream.aclose()
+
+
+class _DrainTimeoutError(Exception):
+    """The shutdown grace period ended while the stream was still running."""
+
+
+def _candidate(deployment: Deployment) -> Candidate:
+    price = deployment.price
+    return Candidate(
+        name=deployment.alias,
+        input_price_per_mtok=float(price.input_per_mtok) if price else 0.0,
+        output_price_per_mtok=float(price.output_per_mtok) if price else 0.0,
+    )
+
+
+def _decision_record(
+    routed: Decision,
+    principal: Principal,
+    request: ChatRequest,
+    classification: PrivacyTier,
+    excluded: Mapping[str, Any],
+) -> DecisionRecord:
+    top = [{"model": name, "status": "eligible"} for name in routed.ranked[:5]]
+    if request.model in excluded:  # why the requested alias was not usable (admin-only detail)
+        top.append({"model": request.model, "status": str(excluded[request.model])})
+    return DecisionRecord(
+        strategy=routed.strategy,
+        policy_version=routed.policy_version,
+        chosen=routed.chosen,
+        reason_code=routed.reason_code,
+        classification_inputs={
+            "floor": str(principal.classification_floor),
+            "requested": str(request.requested_classification or ""),
+            "effective": str(classification),
+        },
+        top_candidates=top,
+    )
+
+
+def _headers(prepared: Prepared) -> dict[str, str]:
+    return {
+        "x-nexus-request-id": str(prepared.request_id),
+        "x-nexus-model": prepared.deployment.alias,
+        "x-nexus-route-reason": prepared.decision.reason_code,
+    }
+
+
+def _map_upstream(error: UpstreamError) -> GatewayError:
+    if error.kind is UpstreamErrorKind.RATE_LIMITED:
+        return errors.rate_limited(error.retry_after)
+    if error.kind in {UpstreamErrorKind.UNAVAILABLE, UpstreamErrorKind.TIMEOUT}:
+        return errors.upstream_unavailable(error.retry_after)
+    if error.kind is UpstreamErrorKind.REJECTED:
+        return errors.upstream_rejected()
+    return errors.bad_upstream_response()
+
+
+def _stream_error(code: str, kind: UpstreamErrorKind | None) -> bytes:
+    message = (
+        "The gateway is shutting down."
+        if code == "server_shutting_down"
+        else "The upstream stream failed."
+    )
+    body: dict[str, dict[str, str | None]] = {
+        "error": {
+            "type": "server_error",
+            "code": code,
+            "message": message,
+            "param": None,
+        }
+    }
+    if kind is not None:
+        body["error"]["upstream_kind"] = kind.value
+    return json.dumps(body, separators=(",", ":")).encode()
+
+
+def _without_usage(raw: bytes) -> bytes:
+    payload = json.loads(raw)
+    payload.pop("usage", None)
+    return json.dumps(payload, separators=(",", ":")).encode()
+
+
+def _estimate_completion(prepared: Prepared, body: Mapping[str, Any]) -> Usage:
+    characters = 0
+    for choice in body.get("choices") or []:
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            characters += len(message["content"])
+    return Usage(
+        estimate_text_tokens(prepared.input_characters),
+        estimate_text_tokens(characters),
+        estimated=True,
+    )
+
+
+def _span_request(span: trace.Span, prepared: Prepared) -> None:
+    span.set_attribute(tracing.GEN_AI_OPERATION, "chat")
+    span.set_attribute(tracing.GEN_AI_PROVIDER, prepared.deployment.provider)
+    span.set_attribute(tracing.GEN_AI_REQUEST_MODEL, prepared.request.model)
+    span.set_attribute(tracing.GEN_AI_RESPONSE_MODEL, prepared.deployment.alias)
+    span.set_attribute("nexus.request_id", str(prepared.request_id))
+
+
+def _trace_id() -> str | None:
+    context = trace.get_current_span().get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else None

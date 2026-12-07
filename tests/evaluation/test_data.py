@@ -36,7 +36,7 @@ def record(
     }
 
 
-def write(  # noqa: PLR0917 (test fixture builder)
+def write(
     root: Path,
     folder: str,
     dataset: str,

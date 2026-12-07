@@ -13,6 +13,8 @@ from pathlib import Path
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
 
 class Environment(StrEnum):
     DEVELOPMENT = "development"
@@ -34,13 +36,40 @@ class Settings(BaseSettings):
     data_dir: Path = Field(default=Path("data"), description="Root for raw/processed datasets")
     results_dir: Path = Field(default=Path("benchmarks/results"))
     log_level: str = "INFO"
-    # Present so that misconfiguration is caught at startup; unused until M1.
+    # Request-serving connection (non-owner role nexus_app, through the pooler).
     database_url: SecretStr | None = None
+    # Schema-owner connection, used only by the migration CLI, never by the gateway.
+    owner_database_url: SecretStr | None = None
     redis_url: SecretStr | None = None
     dev_bootstrap: bool = Field(
         default=False,
         description="Enables the single-use admin bootstrap token (AC-5). Refused in production.",
     )
+
+    # Gateway (M1) ------------------------------------------------------------------------
+    gateway_host: str = "127.0.0.1"
+    gateway_port: int = Field(default=8080, ge=1, le=65535)
+    admin_host: str = "127.0.0.1"  # admin API on a separate port, private by default (AC-5)
+    admin_port: int = Field(default=8081, ge=1, le=65535)
+    admin_token: SecretStr | None = Field(
+        default=None, description="Static operator token for the admin API (AC-5, P0)."
+    )
+    key_peppers: SecretStr | None = Field(
+        default=None,
+        description='JSON object {"<pepper_id>": "<base64 secret, >= 32 bytes>"} (AC-1).',
+    )
+    key_pepper_current: int = Field(default=1, ge=1)
+    max_request_bytes: int = Field(default=1_048_576, ge=1024)
+    auth_cache_ttl_seconds: float = Field(default=10.0, ge=0.0, le=60.0)
+    registry_cache_ttl_seconds: float = Field(default=30.0, ge=0.0, le=60.0)
+    usage_spill_dir: Path = Path("data/spill")
+    usage_flush_interval_seconds: float = Field(default=0.2, gt=0.0)
+    usage_batch_size: int = Field(default=500, ge=1)
+    otlp_endpoint: str | None = None
+    drain_grace_seconds: float = Field(default=30.0, ge=0.0)
+    sse_heartbeat_seconds: float = Field(default=10.0, gt=0.0)
+    upstream_connect_timeout_seconds: float = Field(default=5.0, gt=0.0)
+    upstream_read_timeout_seconds: float = Field(default=300.0, gt=0.0)
 
     @field_validator("log_level")
     @classmethod
@@ -55,6 +84,12 @@ class Settings(BaseSettings):
     def model_post_init(self, _context: object, /) -> None:
         if self.env is Environment.PRODUCTION and self.dev_bootstrap:
             msg = "NEXUS_DEV_BOOTSTRAP must not be enabled when NEXUS_ENV=production"
+            raise ValueError(msg)
+        if self.dev_bootstrap and self.admin_host not in LOOPBACK_HOSTS:
+            msg = "NEXUS_DEV_BOOTSTRAP requires a loopback NEXUS_ADMIN_HOST"
+            raise ValueError(msg)
+        if self.admin_token is not None and len(self.admin_token.get_secret_value()) < 32:
+            msg = "NEXUS_ADMIN_TOKEN must be at least 32 characters"
             raise ValueError(msg)
 
 
