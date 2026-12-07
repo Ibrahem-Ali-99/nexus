@@ -64,9 +64,10 @@ mypy_path = "src"
 packages = ["nexus"]
 warn_unreachable = true
 
-# onnxruntime ships no type information; it is confined to nexus.embedding.onnx.
+# onnxruntime and scipy ship no type information. onnxruntime is confined to nexus.embedding.onnx;
+# scipy is used only for distribution quantiles, whose results are converted with float().
 [[tool.mypy.overrides]]
-module = ["onnxruntime", "onnxruntime.*"]
+module = ["onnxruntime", "onnxruntime.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
