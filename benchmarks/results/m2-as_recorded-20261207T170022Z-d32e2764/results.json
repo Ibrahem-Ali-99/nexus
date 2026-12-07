@@ -1,0 +1,375 @@
+{
+  "protocol": "benchmarks/protocols/m2_llmrouterbench.md",
+  "suite": "llmrouterbench-performance-cost",
+  "cost_policy": "as_recorded",
+  "splits": {
+    "train": 5477,
+    "dev": 1825,
+    "calib": 1824,
+    "test": 1823,
+    "sealed": 1217
+  },
+  "clusters": {
+    "count": 11800,
+    "largest": 9
+  },
+  "knn": {
+    "k": 100,
+    "temperature": 0.1,
+    "prior_strength": 1.0
+  },
+  "reference_model": "gemini-2.5-pro",
+  "cheapest_model": "deepseek-v3-0324",
+  "hull_vertices_dev": [
+    "gemini-2.5-pro",
+    "gpt-5",
+    "qwen3-235b-a22b-2507",
+    "deepseek-v3-0324"
+  ],
+  "pareto_frontier_dev": [
+    "gemini-2.5-pro",
+    "gpt-5",
+    "qwen3-235b-a22b-thinking-2507",
+    "qwen3-235b-a22b-2507",
+    "deepseek-v3-0324"
+  ],
+  "cost_scale_reference_train_mean_usd": 0.05995816271316414,
+  "reference_test": {
+    "mean_score": 0.5957213384530993,
+    "mean_cost": 0.06055336053208996
+  },
+  "e2": {
+    "primary_endpoint": "test mean cost (USD/item) of certified hull minus certified router",
+    "alpha": 0.95,
+    "delta": 0.05,
+    "point_delta_usd": 0.01720396469583103,
+    "ci95_delta_usd": [
+      0.009309675593590435,
+      0.029335459225487973
+    ],
+    "point_delta_relative_to_reference_cost": 0.2841124678243724,
+    "ci95_delta_relative_to_reference_cost": [
+      0.15420993742795022,
+      0.48258683718102113
+    ],
+    "bootstrap_resamples": 2000,
+    "bootstrap_uncertified_counts": {},
+    "inference_note": "conditional on the fixed train/dev fit (index, hyperparameters, reference, hull vertices); percentile CI of a statistic with selection inside",
+    "verdict": "supported",
+    "router": {
+      "certified": true,
+      "policy_index": 78,
+      "policy": "mu=4.76861",
+      "family_size": 201,
+      "calib_lower_bound": 0.0002826653634514509,
+      "policies_tested": 80,
+      "test_mean_cost": 0.005965570015085013,
+      "test_mean_score": 0.5713110257816786,
+      "test_qr": 0.95902394106814,
+      "test_cost_reduction_vs_reference": 0.9014824286767109,
+      "per_source_test": {
+        "aime": {
+          "n": 9,
+          "qr": 0.8750000000000001,
+          "mean_cost": 0.02708152888888889
+        },
+        "arenahard": {
+          "n": 112,
+          "qr": 0.9147727272727273,
+          "mean_cost": 0.007172562142857142
+        },
+        "gpqa": {
+          "n": 29,
+          "qr": 0.8846153846153846,
+          "mean_cost": 0.005191839655172415
+        },
+        "hle": {
+          "n": 323,
+          "qr": 0.4166666666666667,
+          "mean_cost": 0.009146947647058824
+        },
+        "livecodebench": {
+          "n": 158,
+          "qr": 0.96875,
+          "mean_cost": 0.015463081455696201
+        },
+        "livemathbench": {
+          "n": 18,
+          "qr": 1.5999999999999999,
+          "mean_cost": 0.008554076111111109
+        },
+        "mmlupro": {
+          "n": 450,
+          "qr": 0.9587628865979382,
+          "mean_cost": 0.0034888071111111108
+        },
+        "simpleqa": {
+          "n": 649,
+          "qr": 1.1017964071856288,
+          "mean_cost": 0.0028209861594761174
+        },
+        "swe-bench": {
+          "n": 75,
+          "qr": 0.8,
+          "mean_cost": 0.0096696336
+        }
+      },
+      "mu": 4.76861
+    },
+    "hull": {
+      "certified": true,
+      "policy_index": 59,
+      "policy": "0.82*gpt-5+0.18*qwen3-235b-a22b-2507",
+      "family_size": 151,
+      "calib_lower_bound": 0.00026774677020723753,
+      "policies_tested": 61,
+      "test_mean_cost": 0.023169534710916043,
+      "test_mean_score": 0.5717334064728455,
+      "test_qr": 0.9597329650092058,
+      "test_cost_reduction_vs_reference": 0.6173699608523384,
+      "per_source_test": {
+        "aime": {
+          "n": 9,
+          "qr": 0.9550000000000001,
+          "mean_cost": 0.07532815677777778
+        },
+        "arenahard": {
+          "n": 112,
+          "qr": 0.830340909090909,
+          "mean_cost": 0.029058814144642862
+        },
+        "gpqa": {
+          "n": 29,
+          "qr": 0.8323076923076923,
+          "mean_cost": 0.0372085883586207
+        },
+        "hle": {
+          "n": 323,
+          "qr": 0.9111904761904762,
+          "mean_cost": 0.049705224738080506
+        },
+        "livecodebench": {
+          "n": 158,
+          "qr": 1.0439062499999998,
+          "mean_cost": 0.03717788861012659
+        },
+        "livemathbench": {
+          "n": 18,
+          "qr": 1.482,
+          "mean_cost": 0.019376458177777778
+        },
+        "mmlupro": {
+          "n": 450,
+          "qr": 1.00340206185567,
+          "mean_cost": 0.010451576631555557
+        },
+        "simpleqa": {
+          "n": 649,
+          "qr": 0.9474251497005988,
+          "mean_cost": 0.011349097587673345
+        },
+        "swe-bench": {
+          "n": 75,
+          "qr": 0.45899999999999996,
+          "mean_cost": 0.038400374184000004
+        }
+      }
+    }
+  },
+  "e4": {
+    "router": {
+      "repeats": 200,
+      "coverage_pool": 0.99,
+      "coverage_pool_ci95_clopper_pearson": [
+        0.9643453316027603,
+        0.998786650986264
+      ],
+      "ci_note": "conditional on this pool; re-splits share one pool, so not iid",
+      "criterion_met": true,
+      "uncertified_repeats": 0,
+      "mean_excess_pool_qr": 0.03268599815157136,
+      "coverage_holdout_half_secondary": 0.9
+    },
+    "hull": {
+      "repeats": 200,
+      "coverage_pool": 0.995,
+      "coverage_pool_ci95_clopper_pearson": [
+        0.9724581015427943,
+        0.999873418972133
+      ],
+      "ci_note": "conditional on this pool; re-splits share one pool, so not iid",
+      "criterion_met": true,
+      "uncertified_repeats": 0,
+      "mean_excess_pool_qr": 0.0267334796672829,
+      "coverage_holdout_half_secondary": 0.885
+    }
+  },
+  "exploratory": {
+    "best_single_certified": {
+      "certified": true,
+      "policy_index": 1,
+      "policy": "gpt-5",
+      "family_size": 5,
+      "calib_lower_bound": 0.008532990313645825,
+      "policies_tested": 3,
+      "test_mean_cost": 0.028072604909489925,
+      "test_mean_score": 0.5765222161272627,
+      "test_qr": 0.9677716390423573,
+      "test_cost_reduction_vs_reference": 0.5363988940859363,
+      "per_source_test": {
+        "aime": {
+          "n": 9,
+          "qr": 1.0,
+          "mean_cost": 0.09083152777777778
+        },
+        "arenahard": {
+          "n": 112,
+          "qr": 0.8068181818181818,
+          "mean_cost": 0.03522953125
+        },
+        "gpqa": {
+          "n": 29,
+          "qr": 0.8461538461538461,
+          "mean_cost": 0.04530232758620691
+        },
+        "hle": {
+          "n": 323,
+          "qr": 1.0119047619047619,
+          "mean_cost": 0.06013949690402476
+        },
+        "livecodebench": {
+          "n": 158,
+          "qr": 1.1015625,
+          "mean_cost": 0.045127784810126574
+        },
+        "livemathbench": {
+          "n": 18,
+          "qr": 1.5,
+          "mean_cost": 0.023217152777777774
+        },
+        "mmlupro": {
+          "n": 450,
+          "qr": 1.0154639175257731,
+          "mean_cost": 0.012621380555555556
+        },
+        "simpleqa": {
+          "n": 649,
+          "qr": 0.9161676646706587,
+          "mean_cost": 0.013829915254237287
+        },
+        "swe-bench": {
+          "n": 75,
+          "qr": 0.45,
+          "mean_cost": 0.04628010000000001
+        }
+      }
+    },
+    "always_reference": {
+      "test_mean_cost": 0.06055336053208996,
+      "test_qr": 1.0
+    },
+    "always_cheapest": {
+      "model": "deepseek-v3-0324",
+      "test_mean_cost": 0.0007641726385079539,
+      "test_qr": 0.710865561694291
+    },
+    "oracle_min_cost_at_alpha_on_test": 0.00026885022216127267,
+    "test_brier": 0.16708313421559998,
+    "test_ece": 0.014784340846325811,
+    "test_cost_mape_measured_cells": {
+      "claude-sonnet-4": 0.6391159385104648,
+      "deepseek-v3-0324": 0.6995302674163947,
+      "deepseek-v3.1-terminus": 1.0558473704961533,
+      "deepseek-r1-0528": 0.9457360839944293,
+      "gemini-2.5-flash": 6.321695100521684,
+      "gemini-2.5-pro": 0.671207892593615,
+      "gpt-5-chat": 2.0526930118735,
+      "gpt-5": 1.3747918380271822,
+      "qwen3-235b-a22b-2507": 1.8650498105465447,
+      "qwen3-235b-a22b-thinking-2507": 0.8415234037733492,
+      "glm-4.6": 2.6150726793029433,
+      "kimi-k2-0905": 1.191653564411369,
+      "intern-s1": 1.080548763200327
+    },
+    "router_test_choice_counts": {
+      "claude-sonnet-4": 23,
+      "deepseek-v3-0324": 64,
+      "deepseek-v3.1-terminus": 240,
+      "deepseek-r1-0528": 118,
+      "gemini-2.5-flash": 51,
+      "gemini-2.5-pro": 125,
+      "gpt-5-chat": 26,
+      "gpt-5": 187,
+      "qwen3-235b-a22b-2507": 658,
+      "qwen3-235b-a22b-thinking-2507": 192,
+      "glm-4.6": 8,
+      "kimi-k2-0905": 65,
+      "intern-s1": 66
+    },
+    "nearest_train_similarity_test_quantiles": {
+      "0.5": 0.599067876097926,
+      "0.9": 0.7792834695660988,
+      "0.99": 0.8743290475450392,
+      "1.0": 0.8989039981241107
+    },
+    "near_duplicate_sensitivity": {
+      "max_similarity_below": 0.8,
+      "test_items_kept": 1693,
+      "point_delta_usd_same_certified_policies": 0.01698771143165978
+    },
+    "single_models_test": {
+      "claude-sonnet-4": {
+        "mean_score": 0.3848052660449808,
+        "mean_cost": 0.009917442128359846
+      },
+      "deepseek-v3-0324": {
+        "mean_score": 0.42347778387273727,
+        "mean_cost": 0.0007641726385079539
+      },
+      "deepseek-v3.1-terminus": {
+        "mean_score": 0.4424026330224904,
+        "mean_cost": 0.0009510486944596819
+      },
+      "deepseek-r1-0528": {
+        "mean_score": 0.47723532638507954,
+        "mean_cost": 0.013261402852441031
+      },
+      "gemini-2.5-flash": {
+        "mean_score": 0.42375205704882063,
+        "mean_cost": 0.008378994733955019
+      },
+      "gemini-2.5-pro": {
+        "mean_score": 0.5957213384530993,
+        "mean_cost": 0.06055336053208996
+      },
+      "gpt-5-chat": {
+        "mean_score": 0.4879319802523313,
+        "mean_cost": 0.005023923032089962
+      },
+      "gpt-5": {
+        "mean_score": 0.5765222161272627,
+        "mean_cost": 0.028072604909489846
+      },
+      "qwen3-235b-a22b-2507": {
+        "mean_score": 0.549917718047175,
+        "mean_cost": 0.0008333260285244104
+      },
+      "qwen3-235b-a22b-thinking-2507": {
+        "mean_score": 0.5315414152495886,
+        "mean_cost": 0.007762436692265496
+      },
+      "glm-4.6": {
+        "mean_score": 0.4396599012616566,
+        "mean_cost": 0.014630304278661549
+      },
+      "kimi-k2-0905": {
+        "mean_score": 0.44624245748765773,
+        "mean_cost": 0.0014819733406472848
+      },
+      "intern-s1": {
+        "mean_score": 0.37959407569939657,
+        "mean_cost": 0.002826181974766868
+      }
+    }
+  }
+}

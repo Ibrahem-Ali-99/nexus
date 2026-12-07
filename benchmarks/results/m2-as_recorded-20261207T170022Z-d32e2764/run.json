@@ -1,0 +1,156 @@
+{
+  "run_id": "m2-as_recorded-20261207T170022Z-d32e2764",
+  "started_utc": "20261207T170022Z",
+  "duration_seconds": 24.0,
+  "environment": {
+    "git_sha": "d32e2764ae7980b909415f5b526e22d6216fc272",
+    "git_dirty": false,
+    "python": "3.12.13",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "machine": "AMD64",
+    "cpu_count": 16,
+    "packages": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "onnxruntime": "1.32.0",
+      "tokenizers": "0.23.3",
+      "nexus": "0.1.0"
+    },
+    "numpy_config": "Build Dependencies:\n  blas:\n    detection method: pkgconfig\n    found: true\n    include directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\n    lib directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\n    name: scipy-openblas\n    openblas configuration: OpenBLAS 0.3.34.237.2  USE64BITINT DYNAMIC_ARCH NO_AFFINITY\n      SkylakeX MAX_THREADS=24\n    pc file directory: D:/a/numpy-release/numpy-release/.openblas\n    version: 0.3.34.237.2\n  lapack:\n    detection method: pkgconfig\n    found: true\n    include directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\n    lib directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\n    name: scipy-openblas\n    openblas configuration: OpenBLAS 0.3.34.237.2  USE64BITINT DYNAMIC_ARCH NO_AFFINITY\n      SkylakeX MAX_THREADS=24\n    pc file directory: D:/a/numpy-release/numpy-release/.openblas\n    version: 0.3.34.237.2\nCompilers:\n  c:\n    commands: cl\n    linker: link\n    name: msvc\n    version: 19.44.35230\n  c++:\n    commands: cl\n    linker: link\n    name: msvc\n    version: 19.44.35230\n  cython:\n    commands: cython\n    linker: cython\n    name: cython\n    version: 3.3.1\nMachine Information:\n  build:\n    cpu: x86_64\n    endian: little\n    family: x86_64\n    system: windows\n  host:\n    cpu: x86_64\n    endian: little\n    family: x86_64\n    system: windows\nPython Information:\n  path: C:\\Users\\runneradmin\\AppData\\Local\\Temp\\build-env-sczvyqrc\\Scripts\\python.exe\n  version: '3.12'\nSIMD Extensions:\n  baseline:\n  - X86_V2\n  found:\n  - X86_V3\n\n"
+  },
+  "data_manifest": "data/manifests/llmrouterbench.json",
+  "data_files_verified_against_manifest": true,
+  "data_files_digest": "8629513f8c483611149cfbd6d777ed15eee710cf0a15703289fb37b960d0b8f6",
+  "load_report": {
+    "files_read": 129,
+    "files_ignored_other_model": 3,
+    "items_per_source_raw": {
+      "aime": 60,
+      "arenahard": 750,
+      "gpqa": 198,
+      "hle": 2158,
+      "livecodebench": 1055,
+      "livemathbench": 121,
+      "mmlupro": 3000,
+      "simpleqa": 4326,
+      "swe-bench": 500,
+      "tau2": 278
+    },
+    "items_dropped_incomplete": {
+      "aime": 0,
+      "arenahard": 0,
+      "gpqa": 0,
+      "hle": 0,
+      "livecodebench": 0,
+      "livemathbench": 0,
+      "mmlupro": 0,
+      "simpleqa": 0,
+      "swe-bench": 0
+    },
+    "items_dropped_prompt_mismatch": {
+      "aime": 0,
+      "arenahard": 1,
+      "gpqa": 0,
+      "hle": 1,
+      "livecodebench": 0,
+      "livemathbench": 0,
+      "mmlupro": 0,
+      "simpleqa": 0,
+      "swe-bench": 0
+    },
+    "sources_dropped_missing_model": {
+      "tau2": [
+        "gpt-5-chat"
+      ]
+    },
+    "items_kept_per_source": {
+      "aime": 60,
+      "arenahard": 749,
+      "gpqa": 198,
+      "hle": 2157,
+      "livecodebench": 1055,
+      "livemathbench": 121,
+      "mmlupro": 3000,
+      "simpleqa": 4326,
+      "swe-bench": 500
+    },
+    "invalid_cost_records": {
+      "aime": 12,
+      "arenahard": 87,
+      "gpqa": 0,
+      "hle": 1481,
+      "livecodebench": 216,
+      "livemathbench": 42,
+      "mmlupro": 234,
+      "simpleqa": 54,
+      "swe-bench": 99
+    },
+    "files_skipped_not_selected": 0
+  },
+  "embedding_model": {
+    "name": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+  },
+  "embeddings_sha256": "b57bbce96751d95b39a6357899578e56365c3e6a67a8adc9f1b460f8ceb914a3",
+  "config": {
+    "suite": "llmrouterbench-performance-cost",
+    "cost_policy": "as_recorded",
+    "seed": 20261207,
+    "cluster_threshold": 0.9,
+    "fractions": [
+      [
+        "train",
+        0.45
+      ],
+      [
+        "dev",
+        0.15
+      ],
+      [
+        "calib",
+        0.15
+      ],
+      [
+        "test",
+        0.15
+      ],
+      [
+        "sealed",
+        0.1
+      ]
+    ],
+    "k_grid": [
+      10,
+      25,
+      50,
+      100
+    ],
+    "temperature_grid": [
+      0.02,
+      0.05,
+      0.1
+    ],
+    "prior_grid": [
+      1.0,
+      5.0,
+      20.0
+    ],
+    "mu_max": 1000.0,
+    "mu_min": 0.001,
+    "mu_count": 200,
+    "alpha": 0.95,
+    "delta": 0.05,
+    "hull_step": 0.02,
+    "bootstrap_resamples": 2000,
+    "e4_repeats": 200,
+    "near_duplicate_sensitivity_similarity": 0.8
+  },
+  "data_fingerprint": "d02b61dd524a33a710d1393d8682d24ea55c287c7c75f7c55262cd9c7b8ce25d",
+  "splits_csv_sha256": "f20855122996364d2af501a0a0891d4b7351662da34b73553abbd4a79aa3fb6b",
+  "sealed_split": {
+    "items": 1217,
+    "ids_sha256": "4f0c05cb605b5194a8bcca1a9fce24e0534827cdf8dbefaaeee9558f6a2b0f7f",
+    "note": "never loaded by M2 experiments"
+  }
+}
