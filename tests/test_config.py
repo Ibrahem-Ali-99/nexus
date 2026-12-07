@@ -46,4 +46,4 @@ def test_dev_bootstrap_refused_in_production(monkeypatch: pytest.MonkeyPatch) ->
 def test_settings_are_immutable() -> None:
     settings = Settings()
     with pytest.raises(ValidationError):
-        settings.log_level = "ERROR"  # type: ignore[misc]
+        settings.log_level = "ERROR"
