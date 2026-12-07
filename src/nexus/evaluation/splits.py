@@ -70,12 +70,13 @@ def cluster_items(
         msg = "threshold must lie in (0, 1]"
         raise ValueError(msg)
     groups = _UnionFind(n)
+    vectors = np.asarray(embeddings, dtype=np.float64)  # float64: stable near the threshold
     first_by_hash: dict[str, int] = {}
     for index, prompt in enumerate(prompts):
         key = hashlib.sha256(normalise_prompt(prompt).encode("utf-8")).hexdigest()
         groups.union(first_by_hash.setdefault(key, index), index)
     for start in range(0, n, block_size):
-        similarity = embeddings[start : start + block_size] @ embeddings.T
+        similarity = vectors[start : start + block_size] @ vectors.T
         rows, cols = np.nonzero(similarity >= threshold)
         for row, col in zip(rows.tolist(), cols.tolist(), strict=True):
             if col > start + row:

@@ -35,17 +35,27 @@ class PolicyFamily:
         return PolicyFamily(self.name, self.labels, self.scores[:, items], self.costs[:, items])
 
 
+def pareto_frontier(mean_costs: FloatArray, mean_scores: FloatArray) -> list[int]:
+    """Non-dominated models (no other model is at most as costly and strictly better).
+
+    Returned in descending cost order (best-scoring model first). Ties in cost keep the higher
+    score, ties in score keep the lower cost.
+    """
+    order = sorted(range(len(mean_costs)), key=lambda m: (mean_costs[m], -mean_scores[m], m))
+    frontier: list[int] = []
+    for model in order:  # strictly increasing score along increasing cost
+        if not frontier or mean_scores[model] > mean_scores[frontier[-1]]:
+            frontier.append(model)
+    return frontier[::-1]
+
+
 def upper_hull_vertices(mean_costs: FloatArray, mean_scores: FloatArray) -> list[int]:
     """Model indices on the upper convex hull from the cheapest model to the best-scoring one.
 
     Returned in descending cost order (reference first). Dominated and interior points are
     dropped; ties in cost keep the higher score, ties in score keep the lower cost.
     """
-    order = sorted(range(len(mean_costs)), key=lambda m: (mean_costs[m], -mean_scores[m], m))
-    frontier: list[int] = []
-    for model in order:  # Pareto filter: strictly increasing score along increasing cost
-        if not frontier or mean_scores[model] > mean_scores[frontier[-1]]:
-            frontier.append(model)
+    frontier = pareto_frontier(mean_costs, mean_scores)[::-1]  # ascending cost
     hull: list[int] = []
     for model in frontier:
         while len(hull) >= 2:

@@ -97,3 +97,15 @@ def test_invalid_inputs_are_rejected() -> None:
     predictor = KnnPredictor(INDEX, SCORES, COSTS)
     with pytest.raises(ValueError, match="neighbours hold"):
         predictor.predict(predictor.neighbours(INDEX, 1), KnnConfig(2, 0.1, 1))
+
+
+def test_ties_at_the_k_boundary_resolve_to_lowest_index_and_prefixes_agree() -> None:
+    # Rows 1..6 are exact duplicates: which of them enters the top 3 must be deterministic.
+    base = [[1.0, 0.0]] + [[0.6, 0.8]] * 6 + [[0.0, 1.0]]
+    predictor = KnnPredictor(unit(base), np.zeros((8, 1)), np.ones((8, 1)))
+    query = unit([[0.6, 0.8]])
+    top3 = predictor.neighbours(query, 3)
+    assert top3.index.tolist() == [[1, 2, 3]]
+    top8 = predictor.neighbours(query, 8)
+    np.testing.assert_array_equal(top8.index[:, :3], top3.index)
+    np.testing.assert_array_equal(top8.similarity[:, :3], top3.similarity)

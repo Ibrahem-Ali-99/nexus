@@ -89,4 +89,37 @@ E1 (RouteLLM-MF reproduction), E3 beyond the dev grid, a second G1 suite, the ru
 
 ## Deviations
 
-_None yet._
+All recorded **2026-12-07, before any routing experiment ran on LLMRouterBench** (no E2/E4 or
+router outcome had been computed on real data). They follow two independent pre-run reviews
+(statistical methodology; code correctness) and the synthetic end-to-end tests. Where one
+supersedes a rule above, this section wins.
+
+1. **Cost imputation after splitting, train donors only** (§1). The median for an invalid
+   (source, model) cost record is computed from valid *train* records only, so test and sealed
+   data cannot influence any fitted value. Previously medians pooled all items.
+2. **μ grid: 200 log-spaced values** from 10³ to 10⁻³ (§3), instead of 40. The 40-point grid
+   (≈1.43× per step) handicapped the router relative to the hull's 0.02 mixing steps; on the
+   synthetic fixture it widened the bootstrap CI enough to cross zero. Fixed-sequence testing
+   carries no multiplicity penalty for a denser grid; the number of policies tested is reported.
+3. **E4 criterion against the pool-level constraint** (§6). With 50/50 complementary halves
+   of a fixed pool, the held-out half's D is anticorrelated with the calibration half's, so
+   P(held-out D ≥ 0) ≈ Φ(1.645/√2) ≈ 0.88 even for a correct procedure. The primary E4 coverage
+   is therefore P(D_pool(policy*) ≥ 0), treating the pool as the finite population; held-out
+   half coverage is reported as secondary. The Clopper-Pearson interval is labelled as
+   conditional on the pool (re-splits are not independent). Uncertified repeats (which fall back
+   to the reference and pass trivially) are counted and reported.
+4. **Verdict precedence** (§5): *supported* requires the CI's lower end > 0 **and** a positive
+   point estimate; any non-positive point estimate is *not supported*.
+5. **Best single** (§4, exploratory): the family is the dev Pareto frontier (all non-dominated
+   models) in descending dev cost, as ROUTING_ENGINE_DESIGN §7 states, not hull vertices only.
+6. **Determinism**: similarities are computed in float64; kNN neighbours use a total order
+   (similarity descending, then lowest index), so ties at the k boundary are machine-independent.
+   Reference ties (equal dev score) go to the lower dev cost.
+7. **Added exploratory outputs**: nearest-train-similarity quantiles of test items and a
+   near-duplicate sensitivity (Δ recomputed on test items whose nearest train item has cosine
+   < 0.80, same certified policies); cost MAPE excludes invalid-cost cells.
+8. **Disclosed scope of inference**: the E2 bootstrap is conditional on the fixed train/dev fit
+   (index, hyperparameters, reference, hull vertices) and is a percentile interval of a
+   statistic with a selection step inside, which has no general coverage guarantee.
+9. **Provenance**: every run verifies the loaded files against the committed manifest, refuses
+   dirty trees (or writes `-dirty` runs to `benchmarks/scratch/`), and records the split hash.

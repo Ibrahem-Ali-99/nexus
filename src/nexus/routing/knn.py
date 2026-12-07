@@ -63,7 +63,7 @@ class KnnPredictor:
         if len(embeddings) == 0:
             msg = "the kNN index must not be empty"
             raise ValueError(msg)
-        self._embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
+        self._embeddings64 = np.ascontiguousarray(embeddings, dtype=np.float64)
         self._scores = scores
         self._costs = costs
         self.prior_quality: FloatArray = scores.mean(axis=0)
@@ -71,7 +71,7 @@ class KnnPredictor:
 
     @property
     def size(self) -> int:
-        return len(self._embeddings)
+        return len(self._embeddings64)
 
     def neighbours(
         self, queries: NDArray[np.float32], k: int, block_size: int = 1024
@@ -79,16 +79,16 @@ class KnnPredictor:
         k = min(k, self.size)
         similarity = np.empty((len(queries), k), dtype=np.float64)
         index = np.empty((len(queries), k), dtype=np.intp)
+        positions = np.broadcast_to(
+            np.arange(self.size), (min(block_size, len(queries)), self.size)
+        )
         for start in range(0, len(queries), block_size):
-            block = queries[start : start + block_size].astype(np.float32) @ self._embeddings.T
-            top = np.argpartition(-block, k - 1, axis=1)[:, :k]
-            top_similarity = np.take_along_axis(block, top, axis=1)
-            # Sort by similarity, then index, so the result does not depend on argpartition order.
-            order = np.lexsort((top, -top_similarity), axis=1)
-            index[start : start + len(block)] = np.take_along_axis(top, order, axis=1)
-            similarity[start : start + len(block)] = np.take_along_axis(
-                top_similarity, order, axis=1
-            )
+            block = queries[start : start + block_size].astype(np.float64) @ self._embeddings64.T
+            # Total order (similarity desc, then index asc) over the whole index: neighbours at the
+            # k boundary never depend on partition algorithms, numpy version or CPU SIMD kernels.
+            order = np.lexsort((positions[: len(block)], -block), axis=1)[:, :k]
+            index[start : start + len(block)] = order
+            similarity[start : start + len(block)] = np.take_along_axis(block, order, axis=1)
         return Neighbours(similarity=similarity, index=index)
 
     def predict(self, neighbours: Neighbours, config: KnnConfig) -> KnnPrediction:

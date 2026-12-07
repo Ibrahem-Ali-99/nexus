@@ -30,6 +30,9 @@ ARCHIVE_SHA256 = "b79f8cde1a6f029c2efa663a3a3b6f7748defb22341fe59f328cebef6648c8
 ARCHIVE_BYTES = 1_283_503_080
 
 CHUNK = 1 << 20
+COMMITTED_MANIFEST = (
+    Path(__file__).resolve().parents[1] / "data" / "manifests" / "llmrouterbench.json"
+)
 
 
 def sha256_of(path: Path) -> str:
@@ -47,6 +50,7 @@ def download(target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".partial")
     print(f"downloading {ARCHIVE_URL} ({ARCHIVE_BYTES / 1e9:.2f} GB)", flush=True)
+    # Redirects are followed; integrity rests on the SHA-256 check in main(), not on the host.
     with urllib.request.urlopen(ARCHIVE_URL, timeout=60) as response, partial.open("wb") as out:  # noqa: S310 (HTTPS asserted above)
         while block := response.read(CHUNK):
             out.write(block)
@@ -95,8 +99,12 @@ def main() -> int:
     if not archive.exists():
         download(archive)
     actual = sha256_of(archive)
-    if actual != ARCHIVE_SHA256:
-        print(f"SHA-256 mismatch: expected {ARCHIVE_SHA256}, got {actual}", file=sys.stderr)
+    if actual != ARCHIVE_SHA256 or archive.stat().st_size != ARCHIVE_BYTES:
+        print(
+            f"archive verification failed (SHA-256 {actual}, {archive.stat().st_size} bytes); "
+            f"delete {archive} and rerun",
+            file=sys.stderr,
+        )
         return 1
     print("archive SHA-256 verified", flush=True)
     files = extract(archive, raw / "extracted")
@@ -111,7 +119,15 @@ def main() -> int:
     }
     out = raw / "extracted" / "manifest.local.json"
     out.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    print(f"extracted {len(files)} files; manifest at {out}")
+    committed = json.loads(COMMITTED_MANIFEST.read_text(encoding="utf-8"))["files_sha256"]
+    if manifest["files"] != committed:
+        print(
+            f"extracted files differ from {COMMITTED_MANIFEST} "
+            f"({len(files)} extracted, {len(committed)} expected)",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"extracted and verified {len(files)} files against {COMMITTED_MANIFEST.name}")
     return 0
 
 

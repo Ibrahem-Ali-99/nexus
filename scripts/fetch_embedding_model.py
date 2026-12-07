@@ -29,12 +29,14 @@ def main() -> int:
             continue
         url = f"{base}/{remote}"
         print(f"downloading {url}")
+        partial = path.with_suffix(path.suffix + ".partial")
         with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 (fixed HTTPS URL)
-            path.write_bytes(response.read())
+            partial.write_bytes(response.read())
+        partial.replace(path)
     try:
         verify_model_files(target, spec)
     except ModelIntegrityError as error:
-        print(f"verification failed: {error}", file=sys.stderr)
+        print(f"verification failed: {error}; delete the file and rerun", file=sys.stderr)
         return 1
     print(f"verified {spec.name}@{spec.revision[:10]} in {target}")
     return 0

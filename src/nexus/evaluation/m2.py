@@ -1,8 +1,9 @@
 """M2 offline routing lab: E2 (kNN router vs certified non-routing hull) and E4 (target coverage).
 
 Implements benchmarks/protocols/m2_llmrouterbench.md. ``run_lab`` is a pure function of the
-loaded data and the frozen configuration; ``main`` adds loading, caching and artefact writing.
-Only the train/dev/calib/test splits are ever indexed; the sealed split is never read here.
+prepared data and the frozen configuration; ``main`` adds loading, verification, caching and
+artefact writing. Only the train/dev/calib/test splits are ever indexed; the sealed split is
+never read here.
 """
 
 from __future__ import annotations
@@ -10,7 +11,9 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
+import math
 import os
 import platform
 import subprocess
@@ -30,6 +33,7 @@ from nexus.embedding.onnx import MINILM_L6_V2, OnnxSentenceEmbedder
 from nexus.evaluation.baselines import (
     PolicyFamily,
     hull_mixture_family,
+    pareto_frontier,
     router_family,
     single_model_family,
     upper_hull_vertices,
@@ -39,6 +43,7 @@ from nexus.evaluation.data import (
     LLMROUTERBENCH_MODELS,
     CostPolicy,
     RoutingDataset,
+    impute_invalid_costs,
     load_llmrouterbench,
 )
 from nexus.evaluation.splits import Split, SplitAssignment, assign_splits, cluster_items
@@ -55,6 +60,7 @@ from nexus.routing.policy import select_models
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.intp]
 Embeddings = NDArray[np.float32]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 @dataclass(frozen=True)
@@ -77,12 +83,13 @@ class M2Config:
     prior_grid: tuple[float, ...] = (1.0, 5.0, 20.0)
     mu_max: float = 1e3
     mu_min: float = 1e-3
-    mu_count: int = 40
+    mu_count: int = 200
     alpha: float = 0.95
     delta: float = 0.05
     hull_step: float = 0.02
     bootstrap_resamples: int = 2000
     e4_repeats: int = 200
+    near_duplicate_sensitivity_similarity: float = 0.80
 
     def mu_grid(self) -> FloatArray:
         return np.geomspace(self.mu_max, self.mu_min, self.mu_count)
@@ -95,9 +102,13 @@ class LabInputs:
     assignment: SplitAssignment
 
 
-def build_inputs(dataset: RoutingDataset, embeddings: Embeddings, config: M2Config) -> LabInputs:
-    clusters = cluster_items(dataset.prompts, embeddings, config.cluster_threshold)
-    assignment = assign_splits(clusters, dataset.sources, dict(config.fractions), config.seed)
+def build_inputs(raw: RoutingDataset, embeddings: Embeddings, config: M2Config) -> LabInputs:
+    """Cluster, split, then (primary analysis) impute invalid costs from train donors only."""
+    clusters = cluster_items(raw.prompts, embeddings, config.cluster_threshold)
+    assignment = assign_splits(clusters, raw.sources, dict(config.fractions), config.seed)
+    dataset = raw
+    if config.cost_policy == "impute_median":
+        dataset = impute_invalid_costs(raw, assignment.indices(Split.TRAIN))
     return LabInputs(dataset=dataset, embeddings=embeddings, assignment=assignment)
 
 
@@ -121,8 +132,26 @@ class _Evaluation:
     test_score: float
 
 
-def _family_totals(  # noqa: PLR0917 (internal helper, all arrays)
+def _cluster_strata(
+    labels: IntArray, clusters: IntArray, sources: tuple[str, ...], items: IntArray
+) -> list[str]:
+    """Majority source of each cluster in ``labels`` (the column order of ClusterTotals)."""
+    by_cluster: dict[int, Counter[str]] = {}
+    for item in items.tolist():
+        by_cluster.setdefault(int(clusters[item]), Counter())[sources[item]] += 1
+    if sorted(by_cluster) != labels.tolist():
+        msg = "cluster labels do not match the items they were computed from"
+        raise ValueError(msg)
+    strata = []
+    for cluster in labels.tolist():
+        counts = by_cluster[cluster].most_common()
+        strata.append(min(s for s, c in counts if c == counts[0][1]))
+    return strata
+
+
+def _family_totals(
     family: PolicyFamily,
+    *,
     reference_scores: FloatArray,
     clusters: IntArray,
     calib: IntArray,
@@ -149,20 +178,9 @@ def _evaluate(
     )
 
 
-def _cluster_strata(clusters: IntArray, sources: tuple[str, ...], items: IntArray) -> list[str]:
-    """Majority source per cluster among ``items``, ordered like ``np.unique(clusters[items])``."""
-    by_cluster: dict[int, Counter[str]] = {}
-    for item in items.tolist():
-        by_cluster.setdefault(int(clusters[item]), Counter())[sources[item]] += 1
-    strata = []
-    for cluster in sorted(by_cluster):
-        counts = by_cluster[cluster].most_common()
-        strata.append(min(s for s, c in counts if c == counts[0][1]))
-    return strata
-
-
 def _verdict(point: float, low: float, high: float) -> str:
-    if low > 0:
+    """Protocol §5: supported needs the whole CI above 0 *and* a positive point estimate."""
+    if low > 0 and point > 0:
         return "supported"
     if high < 0 or point <= 0:
         return "not supported"
@@ -194,7 +212,7 @@ class LabResult:
     per_item_test: list[dict[str, Any]] = field(default_factory=list)
 
 
-def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 (single pre-registered pipeline)
+def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 (one pipeline)
     """Run E2 and E4 exactly as pre-registered. Deterministic given inputs and config."""
     ds, emb, assignment = inputs.dataset, inputs.embeddings, inputs.assignment
     train, dev = assignment.indices(Split.TRAIN), assignment.indices(Split.DEV)
@@ -214,9 +232,8 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
     cost_scale = float(ds.costs[train, reference].mean())
 
     # --- families on the calib + test pool ------------------------------------------------
-    prediction: KnnPrediction = predictor.predict(
-        predictor.neighbours(emb[pool], knn_config.k), knn_config
-    )
+    pool_neighbours = predictor.neighbours(emb[pool], knn_config.k)
+    prediction: KnnPrediction = predictor.predict(pool_neighbours, knn_config)
     pool_scores, pool_costs = ds.scores[pool], ds.costs[pool]
     router, chosen = router_family(
         config.mu_grid(),
@@ -226,22 +243,34 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
         scores=pool_scores,
         costs=pool_costs,
     )
+    frontier = pareto_frontier(dev_c, dev_q)
     families = {
         "router": router,
         "hull": hull_mixture_family(vertices, models, pool_scores, pool_costs, config.hull_step),
         "best_single": single_model_family(
-            "best_single", vertices, models, pool_scores, pool_costs
+            "best_single", frontier, models, pool_scores, pool_costs
         ),
     }
     reference_scores = pool_scores[:, reference]
     pool_clusters = assignment.clusters[pool]
     pool_sources = tuple(ds.sources[i] for i in pool.tolist())
     totals = {
-        name: _family_totals(f, reference_scores, pool_clusters, calib_pos, test_pos, config.alpha)
+        name: _family_totals(
+            f,
+            reference_scores=reference_scores,
+            clusters=pool_clusters,
+            calib=calib_pos,
+            test=test_pos,
+            alpha=config.alpha,
+        )
         for name, f in families.items()
     }
-    calib_strata = _cluster_strata(pool_clusters, pool_sources, calib_pos)
-    test_strata = _cluster_strata(pool_clusters, pool_sources, test_pos)
+    _, calib_labels = cluster_totals(np.zeros((1, len(calib_pos))), pool_clusters[calib_pos])
+    reference_cost_totals, test_labels = cluster_totals(
+        pool_costs[test_pos, reference][None, :], pool_clusters[test_pos]
+    )
+    calib_strata = _cluster_strata(calib_labels, pool_clusters, pool_sources, calib_pos)
+    test_strata = _cluster_strata(test_labels, pool_clusters, pool_sources, test_pos)
     all_calib = np.arange(len(calib_strata), dtype=np.intp)
     all_test = np.arange(len(test_strata), dtype=np.intp)
     reference_test_score = float(reference_scores[test_pos].mean())
@@ -252,24 +281,26 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
 
     def describe(name: str, ev: _Evaluation) -> dict[str, Any]:
         fam = families[name]
-        test_items = test_pos
         per_source = {}
-        for source in sorted({pool_sources[i] for i in test_items.tolist()}):
-            mask = np.array([pool_sources[i] == source for i in test_items.tolist()])
-            q_pol = fam.scores[ev.policy, test_items][mask].mean()
-            q_ref = reference_scores[test_items][mask].mean()
+        test_sources = np.array([pool_sources[i] for i in test_pos.tolist()])
+        for source in sorted(set(test_sources.tolist())):
+            mask = test_sources == source
+            q_ref = reference_scores[test_pos][mask].mean()
             per_source[source] = {
                 "n": int(mask.sum()),
-                "qr": float(q_pol / q_ref) if q_ref > 0 else None,
-                "mean_cost": float(fam.costs[ev.policy, test_items][mask].mean()),
+                "qr": float(fam.scores[ev.policy, test_pos][mask].mean() / q_ref)
+                if q_ref > 0
+                else None,
+                "mean_cost": float(fam.costs[ev.policy, test_pos][mask].mean()),
             }
+        bounds = learn_then_test(totals[name].calib_d, config.delta).lower_bounds
         return {
             "certified": ev.selected is not None,
             "policy_index": ev.policy,
             "policy": fam.labels[ev.policy],
-            "calib_lower_bound": float(
-                learn_then_test(totals[name].calib_d, config.delta).lower_bounds[ev.policy]
-            ),
+            "family_size": len(fam.labels),
+            "calib_lower_bound": float(bounds[ev.policy]),
+            "policies_tested": int(np.sum(~np.isnan(bounds))),
             "test_mean_cost": ev.test_cost,
             "test_mean_score": ev.test_score,
             "test_qr": ev.test_score / reference_test_score,
@@ -290,65 +321,72 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
         uncertified.update(
             name for name, ev in (("router", router_b), ("hull", hull_b)) if ev.selected is None
         )
-        ref_cost_b = float(totals["hull"].test_cost.take(test_cols).means()[0])
         deltas[b] = hull_b.test_cost - router_b.test_cost
-        relative[b] = deltas[b] / ref_cost_b
+        relative[b] = deltas[b] / float(reference_cost_totals.take(test_cols).means()[0])
     point_delta = point["hull"].test_cost - point["router"].test_cost
     ci = percentile_interval(deltas)
     ci_relative = percentile_interval(relative)
 
     # --- E4: repeated calib/test re-splits of the pool --------------------------------------
-    e4: dict[str, Any] = {}
     d_pool = {
         name: f.scores - config.alpha * reference_scores[None, :] for name, f in families.items()
     }
-    outcomes: dict[str, list[tuple[bool, float]]] = {"router": [], "hull": []}
+    e4_runs: dict[str, list[tuple[bool, bool, bool, float]]] = {"router": [], "hull": []}
     for repeat in range(1, config.e4_repeats + 1):
         split = assign_splits(
             pool_clusters, pool_sources, {Split.CALIB: 0.5, Split.TEST: 0.5}, seed=repeat
         )
         new_calib, new_test = split.indices(Split.CALIB), split.indices(Split.TEST)
-        for name, runs_so_far in outcomes.items():
+        for name, runs in e4_runs.items():
             calib_totals, _ = cluster_totals(d_pool[name][:, new_calib], pool_clusters[new_calib])
             selected = learn_then_test(calib_totals, config.delta).selected
             policy = 0 if selected is None else selected
-            test_d = float(d_pool[name][policy, new_test].mean())
-            qr = float(
-                families[name].scores[policy, new_test].mean() / reference_scores[new_test].mean()
-            )
-            runs_so_far.append((test_d >= 0, qr))
-    for name, runs in outcomes.items():
-        successes = sum(ok for ok, _ in runs)
+            pool_ok = float(d_pool[name][policy].mean()) >= 0
+            holdout_ok = float(d_pool[name][policy, new_test].mean()) >= 0
+            qr = float(families[name].scores[policy].mean() / reference_scores.mean())
+            runs.append((pool_ok, holdout_ok, selected is None, qr))
+    e4: dict[str, Any] = {}
+    for name, runs in e4_runs.items():
+        n = len(runs)
+        successes = sum(r[0] for r in runs)
+        holdout = sum(r[1] for r in runs)
         e4[name] = {
-            "repeats": len(runs),
-            "coverage": successes / len(runs),
-            "coverage_ci95_clopper_pearson": clopper_pearson(successes, len(runs)),
-            "criterion_met": successes / len(runs) >= 1 - config.delta,
-            "mean_excess_qr": float(np.mean([qr for _, qr in runs]) - config.alpha),
+            "repeats": n,
+            "coverage_pool": successes / n,
+            "coverage_pool_ci95_clopper_pearson": clopper_pearson(successes, n),
+            "ci_note": "conditional on this pool; re-splits share one pool, so not iid",
+            "criterion_met": successes / n >= 1 - config.delta,
+            "uncertified_repeats": sum(r[2] for r in runs),
+            "mean_excess_pool_qr": float(np.mean([r[3] for r in runs]) - config.alpha),
+            "coverage_holdout_half_secondary": holdout / n,
         }
 
     # --- exploratory ------------------------------------------------------------------------
     test_scores, test_costs = pool_scores[test_pos], pool_costs[test_pos]
+    rows = np.arange(len(test_pos))
     oracle = []
     for mu in config.mu_grid():
         choice = select_models(test_scores, test_costs / cost_scale, float(mu))
-        rows = np.arange(len(test_pos))
         oracle.append(
             (float(test_scores[rows, choice].mean()), float(test_costs[rows, choice].mean()))
         )
     feasible = [c for q, c in oracle if q >= config.alpha * reference_test_score]
     predicted_q = prediction.quality[test_pos]
-    positive = test_costs > 0
+    measured = (test_costs > 0) & ~ds.cost_invalid[pool[test_pos]]
     mape = {
-        m: float(
-            np.mean(
-                np.abs(prediction.cost[test_pos, j] - test_costs[:, j])[positive[:, j]]
-                / test_costs[positive[:, j], j]
-            )
+        m: _mean_or_none(
+            np.abs(prediction.cost[test_pos, j] - test_costs[:, j])[measured[:, j]]
+            / test_costs[measured[:, j], j]
         )
         for j, m in enumerate(models)
     }
     router_choice = chosen[point["router"].policy, test_pos]
+    nearest_train = pool_neighbours.similarity[test_pos, 0]
+    far = nearest_train < config.near_duplicate_sensitivity_similarity
+    far_delta = float(
+        families["hull"].costs[point["hull"].policy, test_pos][far].mean()
+        - router.costs[point["router"].policy, test_pos][far].mean()
+    )
 
     results: dict[str, Any] = {
         "protocol": "benchmarks/protocols/m2_llmrouterbench.md",
@@ -363,6 +401,7 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
         "reference_model": models[reference],
         "cheapest_model": models[cheapest],
         "hull_vertices_dev": [models[v] for v in vertices],
+        "pareto_frontier_dev": [models[v] for v in frontier],
         "cost_scale_reference_train_mean_usd": cost_scale,
         "reference_test": {"mean_score": reference_test_score, "mean_cost": reference_test_cost},
         "e2": {
@@ -377,6 +416,8 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
             "ci95_delta_relative_to_reference_cost": ci_relative,
             "bootstrap_resamples": config.bootstrap_resamples,
             "bootstrap_uncertified_counts": dict(uncertified),
+            "inference_note": "conditional on the fixed train/dev fit (index, hyperparameters, "
+            "reference, hull vertices); percentile CI of a statistic with selection inside",
             "verdict": _verdict(point_delta, *ci),
             "router": describe("router", point["router"]) | {"mu": _mu_of(router, point["router"])},
             "hull": describe("hull", point["hull"]),
@@ -393,10 +434,18 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
             "oracle_min_cost_at_alpha_on_test": min(feasible) if feasible else None,
             "test_brier": float(np.mean((predicted_q - test_scores) ** 2)),
             "test_ece": expected_calibration_error(predicted_q, test_scores),
-            "test_cost_mape": mape,
+            "test_cost_mape_measured_cells": mape,
             "router_test_choice_counts": {
                 models[m]: int(c)
                 for m, c in zip(*np.unique(router_choice, return_counts=True), strict=True)
+            },
+            "nearest_train_similarity_test_quantiles": {
+                str(q): float(np.quantile(nearest_train, q)) for q in (0.5, 0.9, 0.99, 1.0)
+            },
+            "near_duplicate_sensitivity": {
+                "max_similarity_below": config.near_duplicate_sensitivity_similarity,
+                "test_items_kept": int(far.sum()),
+                "point_delta_usd_same_certified_policies": far_delta,
             },
             "single_models_test": {
                 m: {
@@ -412,6 +461,7 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
             "item_id": ds.item_ids[pool[p]],
             "source": ds.sources[pool[p]],
             "cluster": int(pool_clusters[p]),
+            "nearest_train_similarity": float(pool_neighbours.similarity[p, 0]),
             "reference_score": float(reference_scores[p]),
             "reference_cost": float(pool_costs[p, reference]),
             "router_model": models[int(chosen[point["router"].policy, p])],
@@ -425,13 +475,17 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
     return LabResult(results=results, hyperparameter_table=hp_table, per_item_test=per_item)
 
 
+def _mean_or_none(values: FloatArray) -> float | None:
+    return float(values.mean()) if values.size else None
+
+
 def _mu_of(router: PolicyFamily, evaluation: _Evaluation) -> float | None:
     label = router.labels[evaluation.policy]
     return float(label.removeprefix("mu=")) if label.startswith("mu=") else None
 
 
 # ------------------------------------------------------------------------------------------
-# I/O: data loading, embedding cache, provenance and artefacts
+# I/O: data loading, verification, embedding cache, provenance and artefacts
 # ------------------------------------------------------------------------------------------
 
 
@@ -439,37 +493,67 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def verify_against_manifest(files_sha256: dict[str, str], manifest_path: Path) -> str:
+    """Every JSON under the data root must be exactly the committed manifest's file set."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected: dict[str, str] = manifest["files_sha256"]
+    if files_sha256 != expected:
+        extra = sorted(set(files_sha256) - set(expected))
+        missing = sorted(set(expected) - set(files_sha256))
+        changed = sorted(
+            k for k in set(expected) & set(files_sha256) if expected[k] != files_sha256[k]
+        )
+        msg = (
+            f"data does not match {manifest_path}: "
+            f"extra={extra[:3]} missing={missing[:3]} changed={changed[:3]}"
+        )
+        raise ValueError(msg)
+    return _sha256_bytes(json.dumps(sorted(files_sha256.items())).encode("utf-8"))
+
+
 def load_embeddings(
     dataset: RoutingDataset, model_dir: Path, cache_dir: Path
 ) -> tuple[Embeddings, str]:
-    """Embed prompts once per (prompt set, model revision); cache as a plain .npy (no pickle)."""
-    prompt_hash = _sha256_bytes("\x1e".join(dataset.prompts).encode("utf-8"))
-    path = cache_dir / f"{prompt_hash[:16]}-{MINILM_L6_V2.revision[:10]}.npy"
+    """Embed prompts once per (prompt set, model files, settings); cache as a plain .npy."""
+    key_material = json.dumps(
+        [dataset.prompts, MINILM_L6_V2.files_sha256, MINILM_L6_V2.max_tokens]
+    ).encode("utf-8")
+    path = cache_dir / f"{_sha256_bytes(key_material)[:24]}.npy"
     if path.exists():
         embeddings: Embeddings = np.load(path, allow_pickle=False)
     else:
         embeddings = OnnxSentenceEmbedder(model_dir).embed(list(dataset.prompts))
         path.parent.mkdir(parents=True, exist_ok=True)
         np.save(path, embeddings, allow_pickle=False)
-    if embeddings.shape != (dataset.n_items, MINILM_L6_V2.dimension):
-        msg = f"cached embeddings {path} have shape {embeddings.shape}"
+    if embeddings.dtype != np.float32 or embeddings.shape != (
+        dataset.n_items,
+        MINILM_L6_V2.dimension,
+    ):
+        msg = f"cached embeddings {path} have dtype {embeddings.dtype}, shape {embeddings.shape}"
         raise ValueError(msg)
     return embeddings, _sha256_bytes(np.ascontiguousarray(embeddings).tobytes())
 
 
 def _git(*args: str) -> str:
-    # Fixed argv without a shell; git is resolved from PATH like any developer tool.
+    # Fixed argv without a shell, run in this repository; git is resolved from PATH.
     completed = subprocess.run(  # noqa: S603
         ["git", *args],  # noqa: S607
         capture_output=True,
         text=True,
         check=True,
+        cwd=REPO_ROOT,
     )
     return completed.stdout.strip()
 
 
 def environment() -> dict[str, Any]:
     packages = ("numpy", "scipy", "onnxruntime", "tokenizers", "nexus")
+    blas = io.StringIO()
+    stdout, sys.stdout = sys.stdout, blas
+    try:
+        np.show_config()
+    finally:
+        sys.stdout = stdout
     return {
         "git_sha": _git("rev-parse", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
@@ -479,7 +563,40 @@ def environment() -> dict[str, Any]:
         "machine": platform.machine(),
         "cpu_count": os.cpu_count(),
         "packages": {p: metadata.version(p) for p in packages},
+        "numpy_config": blas.getvalue(),
     }
+
+
+def _json_safe(value: object) -> object:
+    """Recursively map non-finite floats to None so artefacts are strict JSON."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float | np.floating):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, np.integer | np.bool_):
+        return value.item()
+    if value is None or isinstance(value, str | int | bool):
+        return value
+    msg = f"unexpected type in results: {type(value).__name__}"
+    raise TypeError(msg)
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.write_text(
+        json.dumps(_json_safe(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+
+
+def _write_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        msg = f"refusing to write empty table {path.name}"
+        raise ValueError(msg)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def write_artifacts(
@@ -490,39 +607,34 @@ def write_artifacts(
     result: LabResult,
     provenance: dict[str, Any],
 ) -> None:
-    out_dir.mkdir(parents=True, exist_ok=False)
     ds, assignment = inputs.dataset, inputs.assignment
+    if not result.per_item_test or not result.hyperparameter_table:
+        msg = "lab result has empty tables"
+        raise ValueError(msg)
+    splits_csv = io.StringIO()
+    writer = csv.writer(splits_csv, lineterminator="\n")
+    writer.writerow(["item_id", "cluster", "split"])
+    for item, cluster, label in zip(
+        ds.item_ids, assignment.clusters.tolist(), assignment.labels, strict=True
+    ):
+        writer.writerow([item, cluster, label.value])
     sealed_ids = [ds.item_ids[i] for i in assignment.indices(Split.SEALED).tolist()]
     run = provenance | {
         "config": asdict(config),
         "data_fingerprint": ds.fingerprint(),
+        "splits_csv_sha256": _sha256_bytes(splits_csv.getvalue().encode("utf-8")),
         "sealed_split": {
             "items": len(sealed_ids),
             "ids_sha256": _sha256_bytes("\n".join(sealed_ids).encode("utf-8")),
             "note": "never loaded by M2 experiments",
         },
     }
-    (out_dir / "run.json").write_text(
-        json.dumps(run, indent=2, default=str) + "\n", encoding="utf-8"
-    )
-    (out_dir / "results.json").write_text(
-        json.dumps(result.results, indent=2, default=str) + "\n", encoding="utf-8"
-    )
-    with (out_dir / "splits.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["item_id", "cluster", "split"])
-        for item, cluster, label in zip(
-            ds.item_ids, assignment.clusters.tolist(), assignment.labels, strict=True
-        ):
-            writer.writerow([item, cluster, label.value])
-    for name, rows in (
-        ("hyperparameters_dev.csv", result.hyperparameter_table),
-        ("per_item_test.csv", result.per_item_test),
-    ):
-        with (out_dir / name).open("w", newline="", encoding="utf-8") as handle:
-            writer_d = csv.DictWriter(handle, fieldnames=list(rows[0]))
-            writer_d.writeheader()
-            writer_d.writerows(rows)
+    out_dir.mkdir(parents=True, exist_ok=False)
+    _write_json(out_dir / "run.json", run)
+    _write_json(out_dir / "results.json", result.results)
+    (out_dir / "splits.csv").write_text(splits_csv.getvalue(), encoding="utf-8")
+    _write_rows(out_dir / "hyperparameters_dev.csv", result.hyperparameter_table)
+    _write_rows(out_dir / "per_item_test.csv", result.per_item_test)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -533,48 +645,54 @@ def main(argv: list[str] | None = None) -> int:
         "--cost-policy", choices=["impute_median", "as_recorded"], default="impute_median"
     )
     parser.add_argument(
-        "--allow-dirty", action="store_true", help="for development only; not citable"
+        "--allow-dirty", action="store_true", help="development only; writes to benchmarks/scratch"
     )
     args = parser.parse_args(argv)
 
-    env = environment()
-    if env["git_dirty"] and not args.allow_dirty:
-        print(
-            "refusing to run on a dirty working tree (results must map to a commit)",
-            file=sys.stderr,
-        )
-        return 2
-    config = M2Config(cost_policy=args.cost_policy)
     started = time.time()
-    dataset, report = load_llmrouterbench(
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    env = environment()
+    results_dir = args.results_dir
+    if env["git_dirty"]:
+        if not args.allow_dirty:
+            print(
+                "refusing to run on a dirty working tree (results must map to a commit)",
+                file=sys.stderr,
+            )
+            return 2
+        results_dir = Path("benchmarks/scratch")
+    config = M2Config(cost_policy=args.cost_policy)
+    raw, report = load_llmrouterbench(
         args.data_dir / "raw/llmrouterbench/extracted/bench-release",
         LLMROUTERBENCH_DATASET_SPLITS,
         LLMROUTERBENCH_MODELS,
-        cost_policy=config.cost_policy,
+    )
+    files_digest = verify_against_manifest(
+        report.files_sha256, REPO_ROOT / "data/manifests/llmrouterbench.json"
     )
     embeddings, embeddings_sha = load_embeddings(
-        dataset, args.data_dir / "cache/models/all-MiniLM-L6-v2", args.data_dir / "cache/embeddings"
+        raw, args.data_dir / "cache/models/all-MiniLM-L6-v2", args.data_dir / "cache/embeddings"
     )
-    inputs = build_inputs(dataset, embeddings, config)
+    inputs = build_inputs(raw, embeddings, config)
     result = run_lab(inputs, config)
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    run_id = f"m2-{config.cost_policy}-{stamp}-{env['git_sha'][:8]}"
+    suffix = "-dirty" if env["git_dirty"] else ""
+    run_id = f"m2-{config.cost_policy}-{stamp}-{env['git_sha'][:8]}{suffix}"
+    load_report = asdict(report)
+    load_report.pop("files_sha256")  # summarised by data_files_digest; full list is the manifest
     provenance = {
         "run_id": run_id,
         "started_utc": stamp,
         "duration_seconds": round(time.time() - started, 1),
         "environment": env,
         "data_manifest": "data/manifests/llmrouterbench.json",
-        "load_report": asdict(report),
+        "data_files_verified_against_manifest": True,
+        "data_files_digest": files_digest,
+        "load_report": load_report,
         "embedding_model": {"name": MINILM_L6_V2.name, "revision": MINILM_L6_V2.revision},
         "embeddings_sha256": embeddings_sha,
     }
     write_artifacts(
-        args.results_dir / run_id,
-        config=config,
-        inputs=inputs,
-        result=result,
-        provenance=provenance,
+        results_dir / run_id, config=config, inputs=inputs, result=result, provenance=provenance
     )
     e2 = result.results["e2"]
     print(

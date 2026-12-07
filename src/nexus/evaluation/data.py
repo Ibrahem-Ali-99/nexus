@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -74,6 +74,7 @@ class RoutingDataset:
     prompt_tokens: FloatMatrix
     completion_tokens: FloatMatrix
     cost_imputed: BoolMatrix
+    cost_invalid: BoolMatrix  # records whose upstream cost accounting is unreliable
 
     def __post_init__(self) -> None:
         self.validate()
@@ -106,8 +107,8 @@ class RoutingDataset:
                 raise DatasetValidationError(f"{label} contains non-finite values")
             if np.any(matrix < 0):
                 raise DatasetValidationError(f"{label} contains negative values")
-        if self.cost_imputed.shape != shape:
-            raise DatasetValidationError("cost_imputed shape mismatch")
+        if self.cost_imputed.shape != shape or self.cost_invalid.shape != shape:
+            raise DatasetValidationError("cost_imputed/cost_invalid shape mismatch")
         if np.any(self.scores > 1):
             raise DatasetValidationError("scores must lie in [0, 1]")
 
@@ -125,14 +126,19 @@ class RoutingDataset:
             prompt_tokens=self.prompt_tokens[rows],
             completion_tokens=self.completion_tokens[rows],
             cost_imputed=self.cost_imputed[rows],
+            cost_invalid=self.cost_invalid[rows],
         )
 
     def fingerprint(self) -> str:
-        """SHA-256 over ids, models and numeric matrices (identifies the exact data used)."""
+        """SHA-256 over ids, models, prompts, numeric matrices and the imputation mask."""
         digest = hashlib.sha256()
-        digest.update(json.dumps([self.models, self.item_ids, self.sources]).encode("utf-8"))
+        digest.update(
+            json.dumps([self.models, self.item_ids, self.sources, self.prompts]).encode("utf-8")
+        )
         for matrix in (self.scores, self.costs, self.prompt_tokens, self.completion_tokens):
             digest.update(np.ascontiguousarray(matrix, dtype=np.float64).tobytes())
+        digest.update(np.ascontiguousarray(self.cost_imputed, dtype=np.uint8).tobytes())
+        digest.update(np.ascontiguousarray(self.cost_invalid, dtype=np.uint8).tobytes())
         return digest.hexdigest()
 
 
@@ -147,8 +153,9 @@ class LoadReport:
     items_dropped_prompt_mismatch: dict[str, int] = field(default_factory=dict)
     sources_dropped_missing_model: dict[str, list[str]] = field(default_factory=dict)
     items_kept_per_source: dict[str, int] = field(default_factory=dict)
-    cost_policy: str = "impute_median"
     invalid_cost_records: dict[str, int] = field(default_factory=dict)
+    files_skipped_not_selected: int = 0
+    files_sha256: dict[str, str] = field(default_factory=dict)  # every *.json under root
 
 
 @dataclass(frozen=True)
@@ -172,7 +179,6 @@ def load_llmrouterbench(
     root: Path,
     dataset_splits: dict[str, str],
     models: tuple[str, ...],
-    cost_policy: CostPolicy = "impute_median",
 ) -> tuple[RoutingDataset, LoadReport]:
     """Load the LLMRouterBench result files under ``root`` (the extracted ``bench-release``).
 
@@ -184,12 +190,11 @@ def load_llmrouterbench(
 
     Records with non-positive cost, zero prompt tokens or negative completion tokens are
     unreliable *cost* measurements (failed calls or missing accounting upstream). Their score is
-    kept as recorded. With ``cost_policy="impute_median"`` (pre-registered primary analysis) their
-    cost and tokens are replaced by the median of that model's valid records in the same source
-    and flagged in ``cost_imputed``; ``"as_recorded"`` keeps cost as given and clamps negative
-    token counts to zero (sensitivity analysis).
+    kept; they are flagged in ``cost_invalid`` and kept as recorded, except that negative token
+    counts are clamped to zero. Imputation needs a split (donors must come from training data
+    only), so it is a separate step: :func:`impute_invalid_costs`.
     """
-    report = LoadReport(cost_policy=cost_policy)
+    report = LoadReport()
     per_source = _read_result_files(root, dataset_splits, set(models), report)
     item_ids, sources, prompts, rows = _align_items(per_source, dataset_splits, models, report)
 
@@ -205,19 +210,7 @@ def load_llmrouterbench(
     source_array = np.array(sources)
     for source in sorted(set(sources)):
         report.invalid_cost_records[source] = int(invalid[source_array == source].sum())
-    if cost_policy == "impute_median":
-        _impute_median(
-            costs=costs,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            invalid=invalid,
-            source_array=source_array,
-            models=models,
-        )
-        imputed = invalid
-    else:
-        completion_tokens = np.maximum(completion_tokens, 0.0)
-        imputed = np.zeros_like(invalid)
+    completion_tokens = np.maximum(completion_tokens, 0.0)
 
     dataset_obj = RoutingDataset(
         name="llmrouterbench-performance-cost",
@@ -229,7 +222,8 @@ def load_llmrouterbench(
         costs=costs,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        cost_imputed=imputed,
+        cost_imputed=np.zeros_like(invalid),
+        cost_invalid=invalid,
     )
     return dataset_obj, report
 
@@ -239,13 +233,19 @@ def _read_result_files(
 ) -> dict[str, dict[str, dict[str, _Outcome]]]:
     per_source: dict[str, dict[str, dict[str, _Outcome]]] = defaultdict(dict)
     for path in sorted(root.rglob("*.json")):
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        report.files_sha256[path.relative_to(root.parent).as_posix()] = hashlib.sha256(
+            raw
+        ).hexdigest()
+        payload = json.loads(raw.decode("utf-8"))
         if not isinstance(payload, dict) or "records" not in payload:
+            report.files_skipped_not_selected += 1
             continue
         dataset = str(payload["dataset_name"])
         split = str(payload["split"])
         model = str(payload["model_name"])
         if dataset_splits.get(dataset) != split or bool(payload.get("demo")):
+            report.files_skipped_not_selected += 1
             continue
         if model not in wanted_models:
             report.files_ignored_other_model += 1
@@ -254,16 +254,24 @@ def _read_result_files(
             msg = f"two result files claim ({dataset}, {model}): second is {path}"
             raise DatasetValidationError(msg)
         report.files_read += 1
-        per_source[dataset][model] = {
-            str(record["index"]): _Outcome(
-                prompt=str(record.get("prompt") or record.get("origin_query") or ""),
+        outcomes: dict[str, _Outcome] = {}
+        for record in payload["records"]:
+            index = str(record["index"])
+            if index in outcomes:
+                msg = f"{path}: duplicate record index {index!r}"
+                raise DatasetValidationError(msg)
+            prompt = str(record.get("prompt") or record.get("origin_query") or "")
+            if not prompt.strip():
+                msg = f"{path}: record {index!r} has no prompt"
+                raise DatasetValidationError(msg)
+            outcomes[index] = _Outcome(
+                prompt=prompt,
                 score=_as_float(record, "score"),
                 cost=_as_float(record, "cost"),
                 prompt_tokens=_as_float(record, "prompt_tokens"),
                 completion_tokens=_as_float(record, "completion_tokens"),
             )
-            for record in payload["records"]
-        }
+        per_source[dataset][model] = outcomes
     return per_source
 
 
@@ -304,29 +312,39 @@ def _align_items(
     return item_ids, sources, prompts, rows
 
 
-def _impute_median(
-    *,
-    costs: FloatMatrix,
-    prompt_tokens: FloatMatrix,
-    completion_tokens: FloatMatrix,
-    invalid: BoolMatrix,
-    source_array: NDArray[np.str_],
-    models: tuple[str, ...],
-) -> None:
-    """Replace invalid cost records in place by the (source, model) median of valid ones."""
-    for source in sorted(set(source_array.tolist())):
-        in_source = source_array == source
-        for j in range(len(models)):
+def impute_invalid_costs(dataset: RoutingDataset, donor_rows: NDArray[np.intp]) -> RoutingDataset:
+    """Replace invalid cost records by the (source, model) median of *valid donor* records.
+
+    ``donor_rows`` must be training rows only, so that evaluation and sealed data never influence
+    any value used for fitting (leakage control). Imputed cells are flagged in ``cost_imputed``.
+    """
+    costs = dataset.costs.copy()
+    prompt_tokens = dataset.prompt_tokens.copy()
+    completion_tokens = dataset.completion_tokens.copy()
+    sources = np.array(dataset.sources)
+    donor = np.zeros(dataset.n_items, dtype=bool)
+    donor[donor_rows] = True
+    invalid = dataset.cost_invalid
+    for source in sorted(set(dataset.sources)):
+        in_source = sources == source
+        for j, model in enumerate(dataset.models):
             bad = in_source & invalid[:, j]
             if not bad.any():
                 continue
-            good = in_source & ~invalid[:, j]
+            good = in_source & donor & ~invalid[:, j]
             if not good.any():
-                msg = f"no valid cost records for ({source}, {models[j]}); cannot impute"
+                msg = f"no valid donor cost records for ({source}, {model}); cannot impute"
                 raise DatasetValidationError(msg)
             costs[bad, j] = float(np.median(costs[good, j]))
             prompt_tokens[bad, j] = float(np.median(prompt_tokens[good, j]))
             completion_tokens[bad, j] = float(np.median(completion_tokens[good, j]))
+    return replace(
+        dataset,
+        costs=costs,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cost_imputed=invalid.copy(),
+    )
 
 
 def _natural_key(index: str) -> tuple[int, str]:

@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from nexus.evaluation.baselines import (
     hull_mixture_family,
+    pareto_frontier,
     router_family,
     single_model_family,
     upper_hull_vertices,
@@ -90,3 +91,9 @@ def test_single_model_family_and_router_family() -> None:
             scores=scores,
             costs=costs,
         )
+
+
+def test_pareto_frontier_keeps_interior_but_not_dominated_models() -> None:
+    costs = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    scores = np.array([0.2, 0.7, 0.75, 0.9, 0.5])
+    assert pareto_frontier(costs, scores) == [3, 2, 1, 0]
