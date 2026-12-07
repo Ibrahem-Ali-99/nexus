@@ -4,7 +4,7 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 
 ## Current phase
 
-**Planning complete; implementation NOT authorised.** Do not write application code, install dependencies, provision infrastructure, create remote repositories or push until the project owner explicitly authorises a milestone from [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md).
+**M0 and the time-boxed M2 are complete (2026-12-07); no further milestone is authorised.** Do not start M1 or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
 
 ## Document map
 
@@ -37,4 +37,7 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 
 ## Commands
 
-Not defined yet — added in milestone M0.
+- `uv sync --locked`: create the environment from the hash-pinned lockfile.
+- `uv run python scripts/check.py [--fast]`: run the quality gate (format, lint, strict mypy, import contracts, tests with coverage, and pip-audit unless `--fast`).
+- `uv run python scripts/fetch_llmrouterbench.py` and `uv run python scripts/fetch_embedding_model.py`: fetch the pinned, SHA-256-verified data and model.
+- `uv run python -m nexus.evaluation.m2 [--cost-policy as_recorded]`: run the pre-registered M2 experiment. It refuses dirty trees and writes to `benchmarks/results/<run-id>/`.

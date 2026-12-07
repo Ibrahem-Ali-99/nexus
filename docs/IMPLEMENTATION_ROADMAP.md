@@ -1,6 +1,6 @@
 # NEXUS — Implementation Roadmap
 
-**Status:** Draft v2 (revised after independent review) · Not started. Implementation begins only after explicit authorisation.
+**Status:** Draft v2 (revised after independent review) · M0 complete; M2 completed within its authorised time-box (2026-12-07). No further milestone is authorised.
 
 ## 1. Strategy
 
@@ -69,6 +69,7 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 - M2.4 kNN router with ESS-based support and prior smoothing.
 - M2.5 Learn-then-Test calibration; cluster bootstrap with in-resample recalibration; report generator.
 - M2.6 Experiments E1 (RouteLLM reproduction; MF retrained from released data, no checkpoint loading), E2 (public), E3, E4 (repeated-split coverage).
+- **M2 outcome (2026-12-07):** M2.1–M2.5 done on LLMRouterBench except the rule router; E2 *supported* on that one suite and E4 criterion met (MEASURED, [benchmarks/README.md](../benchmarks/README.md#results)). Deferred: E1 (incl. the RouteLLM-MF baseline), E3, the second G1 suite, the rule router, LODO and per-family floors. G1 is undecided.
 - **Time-box:** M2 in this authorisation covers M2.1–M2.5 plus E2 (and E4 if feasible) on one suite. E1, E3 and the second G1 suite are explicitly deferred if they do not fit; deferrals are reported, not hidden.
 
 **Acceptance:** each experiment reproducible from one command; reports with CIs and verdicts.

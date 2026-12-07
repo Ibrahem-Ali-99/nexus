@@ -96,7 +96,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 | U-04 | Console scope | Next.js console vs Grafana + CLI only | Post-MVP | Revisit after M7 usability |
 | U-05 | Langfuse bundled in Compose or documented only | — | M1 | Resource footprint check |
 | U-06 | Project licence | Apache-2.0 vs MIT vs AGPL | Before any public release | Owner decision |
-| U-07 | Public routing dataset licences | Which datasets permit use/redistribution of derived artefacts | M2.1 | Read licences; fallback to self-generated data |
+| U-07 | Public routing dataset licences | Which datasets permit use/redistribution of derived artefacts | M2.1 — **partly resolved 2026-12-07:** LLMRouterBench usable (MIT for its own contributions; third-party sets keep their licences; NEXUS commits ids and aggregates only, never prompts/responses — `data/manifests/llmrouterbench.json`). RouterBench rejected (no data licence; pickle-only files). SPROUT rejected (no licence). The second G1 suite still needs a licence check. | Read licences; fallback to self-generated data |
 | U-08 | Long-tail provider support | Optional LiteLLM-SDK adapter vs more native adapters | After M5 | Demand + supply-chain risk review |
 | U-09 | Admin identity provider | Keycloak (self-host), Auth0, cloud IdP | Post-MVP (OIDC is P2) | Deployment target |
 | U-10 | Default quality-constraint semantics | Aggregate vs per-request | After E4 | Experiment |
@@ -153,3 +153,20 @@ Independent reviews were run on 2026-12-07 against the v1 documents by three rea
 No finding was rejected; several were narrowed (e.g. per-subject erasure and OIDC moved to P2 rather than MVP).
 
 **v2.1 verification review (2026-12-07, before M0).** A focused architecture-agent pass verified the log above. Residual gaps fixed in v2.1: G1 criterion made evaluable (suite = independent public dataset; reference workload moved to G2); hull operating point certified by the same Learn-then-Test procedure; ADR-010 updated, "no μ passes" rule, mixing restricted to passed points; calib usage for baselines stated; M2 declared file-based (eval tables move to M3b); M2 dependencies and task runner added to TECH_STACK; SSRF allowance path for operator deployments; roadmap edges M2→M3a and M4→M5; exploration starts in M5; reservation durability and output-cap injection added to ADR-017; ADR-006/ARCH/TECH_STACK spill-file consistency; ADR-009 stale text; `api_key.pepper_id`, tenant `allowed_regions`/classification floor; keyed-HMAC cache key; E4 re-split pool. Open but non-blocking for M0/M2: per-family multipliers need a serve-time family signal (ML4, revisit in M5); 64k-token tokenizer counting should run off the event loop (A5, M1).
+
+### M2 implementation reviews (2026-12-07)
+
+Two independent read-only reviews (statistical methodology; code correctness) ran on the M2 lab **before** any real-data experiment. No critical findings. One high finding: the E4 held-out-half criterion would fail even for a correct procedure. Several medium findings were raised:
+- imputation medians drew on test/sealed rows;
+- the μ grid was coarser than the hull's;
+- kNN tie handling depended on the platform;
+- loader drops were silent;
+- the provenance checks had gaps;
+- the end-to-end tests had gaps.
+
+All were fixed and recorded as dated pre-run Deviations in `benchmarks/protocols/m2_llmrouterbench.md`.
+
+Not adopted:
+- a resampling-over-pools interval for E4 (the interval is labelled conditional instead);
+- a coverage simulation of the E2 percentile bootstrap (disclosed as a limitation).
+

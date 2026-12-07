@@ -1,6 +1,6 @@
 # NEXUS — Evaluation & Benchmarking Strategy
 
-**Status:** Draft v2 · **No results exist yet.** Every number in this repository must be labelled either **TARGET** (a goal) or **MEASURED** (with a link to the run artefact). Unlabelled numbers are a review blocker.
+**Status:** Draft v2 · First MEASURED results: M2 E2/E4 on one public suite ([benchmarks/README.md](../benchmarks/README.md#results)). Every number in this repository must be labelled either **TARGET** (a goal) or **MEASURED** (with a link to the run artefact). Unlabelled numbers are a review blocker.
 
 ## 1. Principles
 
