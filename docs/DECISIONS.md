@@ -1,0 +1,152 @@
+# NEXUS — Architecture Decision Log
+
+Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are **Proposed** until the planning review is approved by the project owner.
+
+## Decisions
+
+### ADR-001 Modular monolith with two process types
+- **Context:** 13 capabilities, one developer team, latency-sensitive data plane.
+- **Decision:** One Python package; `gateway` and `worker` entrypoints; strict module boundaries enforced by import-linter.
+- **Alternatives:** Microservices per capability (ops cost, network hops on hot path, premature); single process doing everything (eval jobs would compete with request latency).
+- **Consequences:** Simple deployment and debugging; boundaries keep later extraction possible (ARCHITECTURE §11 triggers).
+
+### ADR-002 Python 3.12+ / FastAPI for the gateway
+- **Decision:** Python for gateway, router and evaluation so the routing library is shared online/offline.
+- **Alternatives:** Go/Rust data plane + Python router service (better overhead, but adds an RPC hop and two codebases).
+- **Consequences:** Must keep hot path lean and measure overhead in M1; rewrite trigger = NF-1 missed after optimisation.
+
+### ADR-003 Own thin provider adapters; LiteLLM not a runtime dependency
+- **Decision:** Implement OpenAI-compatible, Anthropic and Gemini adapters directly with httpx.
+- **Rationale:** Full control of streaming, errors and policy enforcement; small auditable dependency tree; LiteLLM suffered two PyPI supply-chain compromises in 2026.
+- **Alternatives:** LiteLLM SDK as adapter layer (broad coverage); LiteLLM proxy as data plane with NEXUS as a plug-in (fastest to build, but routing/policy invariants would depend on another project's internals).
+- **Consequences:** Fewer providers out of the box; LiteLLM used as a benchmark comparator; optional SDK adapter left open (U-08).
+
+### ADR-004 PostgreSQL + pgvector as the single durable store
+- **Decision:** Config, usage, decisions, eval data and embeddings in Postgres; logs partitioned monthly; RLS for tenancy.
+- **Alternatives:** Dedicated vector DB; ClickHouse for logs from day one.
+- **Consequences:** One system to operate and back up; ClickHouse added on measured trigger.
+
+### ADR-005 Redis for hot-path shared state
+- **Decision:** Rate limits, budget counters (atomic Lua), health/circuit state, auth/config cache, exact cache.
+- **Consequences:** Redis outage handling defined (ARCHITECTURE §7); Redis vs Valkey left open (U-14).
+
+### ADR-006 No Kafka in MVP
+- **Decision:** In-process buffered, tenant-grouped batch writes; local append-only spill file when Postgres is slow or down, replayed on recovery. Usage records are **never dropped** (they are the budget ledger and billing record). Job-queue technology remains U-01.
+- **Consequences:** A hard crash can lose at most the unflushed in-memory buffer; reservations for those requests are settled by the lease sweeper (ADR-017). Revisit on the ARCHITECTURE §11 trigger.
+- **Revised:** v2 — the v1 "drop with counter" behaviour was rejected in review (budget and billing integrity).
+
+### ADR-007 OpenTelemetry with pinned GenAI semantic conventions
+- **Decision:** Emit OTel traces/metrics; pin semconv version; isolate `gen_ai.*` mapping in one module.
+- **Rationale:** Conventions are still Development status and moved repositories in 2026.
+
+### ADR-008 Langfuse optional, via OTLP
+- **Decision:** Do not build a general trace UI; support exporting traces to Langfuse.
+
+### ADR-009 kNN embedding router as first learned strategy
+- **Decision:** Prior-smoothed kNN (ROUTING_ENGINE_DESIGN §3B) first; logistic and MF next.
+- **Rationale:** No training loop, interpretable, multi-model, instant updates.
+- **Consequences:** Memory grows with labelled data; difficulty may not be captured by embeddings — tested in E2/E3.
+
+### ADR-010 Aggregate quality target with conservative calibration
+- **Decision:** Lagrangian rule with μ chosen by lower bootstrap bound; per-request mode also implemented. Default pending E4 (U-10).
+
+### ADR-011 Semantic cache off by default
+- **Decision:** Exact cache in MVP; semantic cache opt-in, tenant-scoped, with measured false-hit rate (vCache-style error control).
+
+### ADR-012 Content logging off by default
+- **Decision:** No prompt/response storage or span attributes unless tenant opts in; encrypted with per-tenant keys when enabled.
+
+### ADR-013 Policy constraints fail closed, never relax, and cover every egress path
+- **Decision:** Privacy tier, region, allow-lists, capabilities, context window, circuit/quota state and hard budget are hard constraints for every attempt (route, concrete alias, fallback, escalation, exploration, default model, cache hit). The privacy/region/allow-list subset governs **every outbound call carrying tenant content**: embeddings, judges, verifiers, shadow scoring, admission/tenant eval runs, remote detectors and telemetry exporters. Effective classification = max of all sources; clients can only raise it.
+- **Revised:** v2 — extended from routing-only after review found judge, eval, embedding, detector and exporter paths uncovered.
+
+### ADR-014 Dependency and supply-chain policy
+- **Decision:** Hash-pinned lockfiles, 7-day cool-down, SHA-pinned CI actions, verified scanners, SBOM, justification per dependency.
+
+### ADR-015 OpenAI Chat Completions as primary API contract
+- **Decision:** Maximises drop-in compatibility; Anthropic-compatible ingress later (GW-7). Routes exposed as model names.
+
+### ADR-016 Docker Compose for MVP; Helm/Terraform later and plan-only
+- **Decision:** No paid infrastructure; Terraform `validate/plan` only until explicitly approved.
+
+### ADR-017 Postgres is the budget ledger; Redis counters are a rebuildable cache
+- **Decision:** Per-attempt reservations with request ID + lease; settlement against durable usage; sweeper for expired leases; Redis counters rebuilt from the ledger after restart/failover (epoch check). Hard budgets fail closed when Redis is unavailable. Output-cap policy per route defines worst-case cost when `max_tokens` is absent (incl. reasoning tokens).
+- **Rationale:** Redis-only counters reset on failover (async replication) and v1's single pre-loop reservation let fallbacks to pricier models run unreserved.
+
+### ADR-018 Router policy artefacts are server-built, data-only and signed
+- **Decision:** No artefact upload API. Policies are built server-side from datasets into NumPy `.npz`/safetensors + JSON; pickle/joblib are forbidden; artefacts are signed by NEXUS and hash-verified on load; URIs restricted to internal storage. Same rule for third-party model files (ONNX/safetensors, SHA-256 pinned, no runtime download).
+- **Rationale:** Uploaded pickled artefacts would give a tenant admin code execution inside a process holding every tenant's keys.
+
+### ADR-019 Compact decision record for every request; full record sampled
+- **Decision:** `routing_decision` (compact) for all requests; `routing_decision_full` for sampled/shadow/opted-in requests with 30-day retention; partitioned, linked by `(request_id, ts)` without DB-level FK.
+- **Rationale:** At 300 RPS a ~2 KB full record is ≈ 50 GB/day; Postgres partitioned-table FKs must include the partition key.
+
+### ADR-020 Two go/no-go gates before online learned routing; reduced MVP
+- **Decision:** E2 on public data (G1), then admission evals + E2 on current models (G2), both before building online learned routing (roadmap M5). MVP excludes Gemini, vision, OIDC, content logging, detector-driven classification, online judging, logistic/MF (moved to P2).
+- **Rationale:** v1 placed the decision after building online routing, and online kNN had no labels for current candidate models.
+
+## Unresolved decisions
+
+| ID | Question | Options | Needed by | How to resolve |
+|---|---|---|---|---|
+| U-01 | Job queue implementation (usage writes are decided by ADR-006; this is for worker jobs only) | Postgres `SKIP LOCKED` table (proposed) vs Redis Streams vs library | M3b | Prototype on worker load profile |
+| U-02 | Embedding model for routing | Small English vs multilingual sentence models; dims 384–768 | M5 (M2 for offline E3) | E3 quality + E8 latency |
+| U-03 | Judge model(s) and human-calibration budget | Open model served locally vs API judge; size of human-labelled subset | M3b (M2 uses existing labels) | Agreement study, ~100–200 items per task family |
+| U-04 | Console scope | Next.js console vs Grafana + CLI only | Post-MVP | Revisit after M7 usability |
+| U-05 | Langfuse bundled in Compose or documented only | — | M1 | Resource footprint check |
+| U-06 | Project licence | Apache-2.0 vs MIT vs AGPL | Before any public release | Owner decision |
+| U-07 | Public routing dataset licences | Which datasets permit use/redistribution of derived artefacts | M2.1 | Read licences; fallback to self-generated data |
+| U-08 | Long-tail provider support | Optional LiteLLM-SDK adapter vs more native adapters | After M5 | Demand + supply-chain risk review |
+| U-09 | Admin identity provider | Keycloak (self-host), Auth0, cloud IdP | Post-MVP (OIDC is P2) | Deployment target |
+| U-10 | Default quality-constraint semantics | Aggregate vs per-request | After E4 | Experiment |
+| U-11 | ClickHouse adoption threshold | Exact numbers in ARCHITECTURE §11 | P2 deployment | Load tests |
+| U-12 | Data-plane rewrite | Keep Python vs Go/Rust | After M1 benchmark | NF-1 |
+| U-13 | Full market review | NotDiamond, Martian, Bifrost, Kong/Envoy AI Gateway, Cloudflare, Helicone | Before external positioning | Research pass |
+| U-14 | Redis vs Valkey | Licence and managed-service availability | M0 | Owner preference |
+| U-15 | Terraform vs OpenTofu | Licence | P2 deployment | Owner preference |
+| U-16 | OpenAI Responses API support | Ingress compatibility vs Chat Completions only | Before M7 | Client demand survey |
+| U-17 | HTTP status for budget exhaustion | 429 (OpenAI-SDK-retryable, quota semantics) vs 402 | M4 | SDK retry behaviour check |
+| U-18 | Retention defaults (usage 13 mo, audit ≥ 1 yr, eval data) and lawful basis | — | M6 | Owner / legal review |
+| U-19 | Evaluation inference budget for admission evals and the reference workload | Amount and approval process | M3b | Owner decision after cost estimate |
+
+## Review log
+
+Independent reviews were run on 2026-12-07 against the v1 documents by three read-only specialist agents (architecture, ML/evaluation, security). Findings were checked against the document text before acceptance. Summary of dispositions:
+
+| Area | Finding (abridged) | Disposition | Where addressed |
+|---|---|---|---|
+| ML | E4 bootstrap on one test set does not test calibration coverage | Accepted | ROUTING §8 E4 (repeated-split design), EVAL §3 |
+| ML | μ chosen from a sweep = multiple testing; calib split overused | Accepted | ROUTING §2.3 Learn-then-Test, §5 four-way split |
+| ML | C@α ambiguous (could select on test); "CI excludes 0" does not support "≥ 40 %" | Accepted | EVAL §3, VISION §7 |
+| ML | Mixing binary and judge scores in one mean | Accepted | ROUTING §5 P(acceptable) labels, per-family floors |
+| ML | Baselines loose (best-single, random mix, oracle) | Accepted | ROUTING §7 (convex hull primary) |
+| ML | Leakage via overlapping public datasets, global prior, gate overfitting | Accepted | ROUTING §5 |
+| ML | Same judge for labels and evaluation | Accepted | ROUTING §5 judge protocol |
+| ML | Online μ adaptation cannot observe reference quality | Accepted | ROUTING §2.3 paired reference sampling |
+| ML | OPE impossible with deterministic policy; shadow can't measure realised quality | Accepted | ROUTING §3F, RT-10, EVAL §8 |
+| ML | Item-level bootstrap too narrow; no multiplicity control | Accepted | EVAL §1 |
+| ML | Retry cost formula; median output length; kNN support measure | Accepted | ROUTING §2.5, §4, §3B |
+| Arch | Online kNN has no labels for current candidates | Accepted | ROUTING §2.2, EV-8, roadmap M3b |
+| Arch | Budget only in Redis; usage drop; missing max_tokens | Accepted | ADR-017, ADR-006, AC-3 |
+| Arch | Budget reserved once before fallback loop | Accepted | ARCH §4, RL-2 |
+| Arch | Partitioning/FK/volume of decision records | Accepted | ADR-019, ARCH §5 |
+| Arch | CPU work on event loop | Accepted | ARCH §4, ROUTING §6, NF-3 split |
+| Arch | RLS retrofitted in M5; batch writer/worker/pooler gaps | Accepted | Roadmap M1.4, SECURITY §5 |
+| Arch | Streaming usage accounting | Accepted | GW-9 |
+| Arch | 429 opens shared breaker | Accepted | RL-3, ARCH §7 |
+| Arch | Decision gate after building online routing | Accepted | ADR-020, roadmap |
+| Arch | MVP too large | Accepted | REQUIREMENTS §1, ADR-020 |
+| Arch | Priority contradictions; 422 vs 503; defaults bypass constraints; cache key scope; config propagation; index memory; strict-400; guarantee under constraints; missing ops requirements; minor inconsistencies | Accepted | REQUIREMENTS v2, ARCH §5–§7, ROUTING §2.2–§2.3, §6, OP-1…4 |
+| Sec | Egress paths outside privacy invariant (judge, eval, embeddings, detectors, exporters) | Accepted | ADR-013, SECURITY §3.1, TN-7 |
+| Sec | Client could lower classification | Accepted | SECURITY §3.3, TN-2 |
+| Sec | Uploaded artefacts → code execution | Accepted | ADR-018, T15 |
+| Sec | RLS bootstrap/pooling/worker | Accepted | SECURITY §5 |
+| Sec | Plaintext cache vs content-off default | Accepted | CA-1, SECURITY §7 |
+| Sec | Telemetry/Langfuse export of restricted content | Accepted | SECURITY §3.1, OB-5 |
+| Sec | Crypto-shredding overstated; backups; subject erasure | Accepted | SECURITY §7, TN-8, OP-2 |
+| Sec | Budget fail-open/crash/failover issues | Accepted | ADR-017 |
+| Sec | Residency not enforced | Accepted | TN-6, ROUTING §2.2 |
+| Sec | SSRF gaps; tenant tier self-attestation; admin bootstrap; audit integrity; BYOK AAD/rotation; model downloads/images; pepper rotation; config disclosure; eval uploads | Accepted | SECURITY §3.2, §4, §6–§9 |
+| Arch | Responses API importance | Deferred | U-16 |
+
+No finding was rejected; several were narrowed (e.g. per-subject erasure and OIDC moved to P2 rather than MVP).

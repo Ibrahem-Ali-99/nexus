@@ -1,0 +1,147 @@
+# NEXUS — Implementation Roadmap
+
+**Status:** Draft v2 (revised after independent review) · Not started. Implementation begins only after explicit authorisation.
+
+## 1. Strategy
+
+1. **De-risk the differentiator first.** The routing hypothesis can fail (COMPETITIVE_ANALYSIS §2.4). An offline harness on public precomputed data costs ~$0 and answers the method question in M2; the go/no-go gate sits **before** any online learned-routing work.
+2. **Build one thin vertical slice** (client → gateway → constraint filter → provider → trace → decision record → usage ledger) before widening any layer.
+3. **Security foundations are not retrofitted:** `tenant_id`, forced RLS and the isolation suite exist from the first migration.
+4. **Expand by risk**, not feature count: budgets/reliability invariants before UI.
+
+## 2. Dependency graph
+
+```mermaid
+flowchart LR
+  M0[M0 Foundation] --> M1[M1 Gateway slice + RLS]
+  M0 --> M2[M2 Offline routing lab]
+  M2 --> G{{Gate: E2 on public data}}
+  M1 --> M3a[M3a Constraint routing + decisions]
+  G --> M3b[M3b Admission evals + reference workload]
+  M3b --> G2{{Gate: E2 on current models}}
+  M3a --> M4[M4 Reliability + budgets]
+  G2 -->|supported| M5[M5 Online learned routing]
+  M3a --> M5
+  M4 --> M6[M6 Multi-tenant governance]
+  M5 --> M7[M7 Regression gate + shadow]
+  M6 --> M7
+  M7 --> MVP((MVP))
+  MVP --> P2[P2: guardrails, semantic cache, online eval, console, Helm/Terraform]
+```
+
+M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with constraint-based routing (`static`/`rule`) and a published negative result.
+
+**MVP = M0–M4, M6, M7 (+ M5 if gates pass).** Everything marked P2 in [REQUIREMENTS.md](REQUIREMENTS.md) is post-MVP.
+
+## 3. Milestones
+
+### M0 — Foundation
+- M0.1 Layout (`src/nexus/<modules>`, `tests/`, `benchmarks/`, `deploy/`, `docs/`), `pyproject.toml`, uv lockfile with hashes.
+- M0.2 Ruff, mypy, pytest, Hypothesis, import-linter contracts (ARCHITECTURE §3); pre-commit with secret scanning.
+- M0.3 CI workflow (lint, types, tests, import contracts, dependency audit, image digest check); runs locally; no remote push until authorised.
+- M0.4 Compose skeleton with **digest-pinned** images: Postgres+pgvector, Redis, OTel Collector (with redaction processor), Prometheus, Grafana.
+- M0.5 Typed settings; `.env.example` placeholders only; resolve U-14 (Redis/Valkey).
+
+**Acceptance:** `check` target passes on a clean clone on Windows (Docker/WSL2) and Linux; Compose stack healthy.
+**DoD (all milestones):** see §4.
+
+### M1 — Gateway vertical slice with tenancy foundations
+- M1.1 Mock provider (PV-2) incl. 429/`retry-after`, mid-stream drops, deterministic token rates.
+- M1.2 `chat/completions` stream + non-stream (GW-1, GW-8, GW-9 include_usage handling, GW-10 heartbeats).
+- M1.3 Adapter interface + OpenAI-compatible adapter (PV-1) on the hardened egress client (PV-7).
+- M1.4 First migration: tenants (one seeded), keys, model registry, prices (seed file), request log/usage ledger, compact decision records — **all with forced RLS**, non-owner app role, `auth_lookup` SECURITY DEFINER (SECURITY §5).
+- M1.5 API keys with versioned pepper (AC-1); admin bootstrap token rules (AC-5).
+- M1.6 Usage ledger writes: tenant-grouped batches, local spill file, never dropped.
+- M1.7 OTel traces + Prometheus metrics; liveness/readiness; graceful drain (RL-7 basic).
+- M1.8 Isolation suite v1 (through the pooler) and egress property-test scaffold.
+- M1.9 Overhead benchmark v1 per payload profile (EV-7) → resolves U-12 input.
+
+**Acceptance:** OpenAI SDK unmodified against mock and local Ollama/vLLM; cancel propagates; streamed usage recorded; isolation suite green; overhead result MEASURED and committed.
+**Risks:** SSE differences across servers; Python overhead (measured here).
+
+### M2 — Offline routing lab (parallel with M1)
+- M2.1 Licence check (U-07); loaders for ≥ 1 public precomputed dataset into the canonical schema.
+- M2.2 Cross-dataset clustering/dedup; cluster-level train/dev/calib/test; dataset hashing; near-duplicate leakage test.
+- M2.3 Router interface (I/O-free) + baselines incl. non-routing convex hull, oracle frontier, rule router.
+- M2.4 kNN router with ESS-based support and prior smoothing.
+- M2.5 Learn-then-Test calibration; cluster bootstrap with in-resample recalibration; report generator.
+- M2.6 Experiments E1 (RouteLLM reproduction), E2 (public), E3, E4 (repeated-split coverage).
+
+**Acceptance:** each experiment reproducible from one command; reports with CIs and verdicts.
+**Gate G1:** E2 primary endpoint on public data. *Not supported* → stop learned-routing track; document; continue M3a/M4/M6/M7.
+
+### M3a — Constraint routing and decision records (after M1)
+- Constraint filter RT-3a with classification precedence (TN-2) and regions (TN-6); egress invariant applied to embeddings and all adapter call sites (TN-7).
+- `static`/`cheapest`/`rule` strategies online; compact decision records; coarse headers; 422/503 semantics.
+- Online/offline parity test (same inputs → same decision in gateway and `nexus-eval`).
+
+**Acceptance:** property tests "no egress below classification/outside region" pass at every call site.
+
+### M3b — Admission evals and reference workload (after G1)
+- EV-8 admission-eval CLI: frozen workload × candidate models, **cost estimate + explicit owner approval before any paid run**; responses cached and versioned.
+- Judge protocol v1 (separate train-label and test judges; human calibration subset per family — U-03).
+- Run E2 on the current-model reference workload with a frozen price snapshot.
+
+**Gate G2:** E2 primary endpoint on current models. *Supported* → M5. *Not supported* → document, skip M5.
+
+### M4 — Reliability and budgets (after M3a)
+- Retries pre-first-byte with retry budget; 429 → `quota_exhausted`; error breaker; timeouts; fallback chains through RT-3 (RL-1…RL-5).
+- Budgets: Postgres ledger + Redis counters; per-attempt reservations with leases; sweeper; counter rebuild on Redis epoch change; output-cap policy; hard budgets fail closed (AC-3, RL-6).
+- Rate/concurrency limits per key/tenant/deployment (AC-2).
+- Anthropic adapter (PV-3).
+- Fault-injection and budget-race suites (Redis restart, gateway kill, fallback price jumps).
+
+**Acceptance:** acceptance criteria 3 and 4 of REQUIREMENTS §4 met with MEASURED results.
+
+### M5 — Online learned routing (only if G2 passed)
+- Local ONNX embedding in a bounded worker pool; latency + memory benchmark (E8) → resolves U-02.
+- Shared mmapped global index + tenant indices; server-built, signed, data-only policy artefacts (ADR-018); pub/sub activation; lazy rollback.
+- kNN strategy online with μ*(α) grid; low-support escalation; health-aware effective cost; exploration rate (off by default).
+
+**Acceptance:** REQUIREMENTS §4 criterion 2; NF-2 met or a documented redesign.
+
+### M6 — Multi-tenant governance (after M4)
+- Admin API for tenants/projects/keys/routes/models/prices/budgets with authorisation matrix (AC-6); operator-only tiers and global config.
+- Audit log (insert-only, hash chain) (SECURITY §8).
+- Exact cache with tenant+project+classification scope, encryption and constraint re-check (CA-1).
+- Data inventory, retention jobs, tenant deletion with crypto-shredding ledger; backup/restore drill (TN-8, OP-2).
+- Expand/contract migration discipline (OP-1); rotation runbooks (OP-3); price workflow (OP-4).
+
+**Acceptance:** isolation suite extended to cache/admin; deletion test; restore drill documented.
+
+### M7 — Regression gate and shadow mode (after M5 or M6)
+- EV-4 CI gate (paired CIs, LtT certification, family floors); gate-set rotation.
+- Shadow mode (RT-5) reporting disagreement and predicted change.
+- Grafana dashboards as code (OB-4).
+
+**Acceptance:** a deliberately degraded policy is blocked by the gate. → **MVP complete.**
+
+### Post-MVP (P2), in suggested order
+1. Guardrails: PII detector (local, pinned model files) feeding classification; injection classifier; output checks — each with published effectiveness metrics.
+2. Online judging (EV-5) with paired reference sampling; μ adaptation (E9); OPE.
+3. Logistic/MF routers; cascade (E5).
+4. Content logging (TN-3), BYO deployments/keys (TN-4), subject erasure API, OIDC admin.
+5. Gemini adapter, vision, Anthropic ingress, Responses API (U-16).
+6. Next.js console (U-04).
+7. Helm chart, Terraform (validate/plan only), load tests on temporary infrastructure **with explicit approval and budget**, public benchmark report.
+
+## 4. Definition of done (every milestone)
+- Acceptance criteria demonstrated by automated tests or reproducible scripts.
+- Lint, types, import contracts, tests, isolation suite and security scans pass.
+- Docs and ADRs updated; numbers labelled TARGET/MEASURED; `U-xx` items resolved where the milestone needed them.
+- No secrets; no content in logs/traces.
+- Short milestone report: built, measured, limitations, risks.
+
+## 5. Top engineering risks
+
+| Risk | Impact | Likelihood | Mitigation |
+|---|---|---|---|
+| Learned routing fails to beat the non-routing hull | High | Medium | Two gates before online build; honest repositioning |
+| No labels for current models | High | High (certain without action) | Admission evals (M3b) with approved budget |
+| Evaluation spend | Medium | Medium | Public data first; estimate + approval before paid runs; responses cached |
+| Python overhead / CPU work on event loop | Medium | Medium | Worker pools; measure in M1/M5; rewrite trigger |
+| Budget correctness under failures | High | Medium | Postgres ledger, per-attempt leases, race/fault suites |
+| Labels noisy/biased | High | Medium | Judge separation, human calibration per family |
+| Scope creep | High | High | MVP cut in REQUIREMENTS §1; P2 list explicit |
+| Dataset licences | Medium | Medium | M2.1 check; fallback to self-generated open-model data |
+| Streaming semantics across providers | Medium | High | Contract fixtures; normalised chunk model |

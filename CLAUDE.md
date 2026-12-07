@@ -1,0 +1,40 @@
+# NEXUS — Project Instructions
+
+NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-aware, evaluation-driven model router. Start with [docs/PROJECT_VISION.md](docs/PROJECT_VISION.md).
+
+## Current phase
+
+**Planning complete; implementation NOT authorised.** Do not write application code, install dependencies, provision infrastructure, create remote repositories or push until the project owner explicitly authorises a milestone from [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md).
+
+## Document map
+
+| Doc | Read when |
+|---|---|
+| docs/REQUIREMENTS.md | Implementing any feature — cite requirement IDs (e.g. RT-3) in commits/tests |
+| docs/ARCHITECTURE.md | Touching module boundaries, data model, request pipeline, failure handling |
+| docs/ROUTING_ENGINE_DESIGN.md | Anything in `routing` or `evaluation` |
+| docs/SECURITY.md | Auth, tenancy, secrets, guardrails, dependencies |
+| docs/EVALUATION_STRATEGY.md | Writing benchmarks or reporting any number |
+| docs/TECH_STACK.md / docs/DECISIONS.md | Adding a dependency or changing a decision |
+
+## Non-negotiable rules
+
+1. **Never fabricate results.** Every number in docs/README is labelled **TARGET** or **MEASURED**; MEASURED numbers link to a run artefact (`benchmarks/results/<run-id>/`) with git SHA, data hash, seed and hardware.
+2. **Policy constraints never relax** (ADR-013): privacy tier, region, allow-lists, capabilities, context window, open circuits and hard budgets are re-checked for every attempt — route, concrete alias, fallback, escalation, exploration, default model, cache hit — and the privacy/region/allow-list check applies to **every egress path** carrying tenant content (embeddings, judges, verifiers, eval runs, detectors, exporters). Budgets are reserved per attempt. Any change here needs property-based tests.
+3. **Tenant isolation:** every tenant-owned table has `tenant_id` + forced RLS from the first migration (SECURITY.md §5); cache keys and routing indices are tenant-scoped; the isolation suite must stay green.
+4. **Never load pickled artefacts or download models at runtime** (ADR-018, SECURITY §9). Policy artefacts are server-built, data-only, signed.
+5. **No content in logs/traces** unless the tenant opted in (ADR-012). No secrets anywhere in the repo; use `.env.example` placeholders.
+6. **`routing` is I/O-free** and shared by the gateway and `nexus-eval`; keep online/offline parity tests passing.
+7. **Dependencies:** hash-pinned, justified in the PR, licence-checked, 7-day cool-down for non-security updates (ADR-014). LiteLLM is not a runtime dependency (ADR-003).
+8. **Decisions:** changing an ADR or resolving a `U-xx` item updates docs/DECISIONS.md in the same change.
+
+## Engineering conventions (to apply once implementation starts)
+
+- Python 3.12+, FastAPI, httpx, Pydantic v2; strict mypy on `routing`, `policy`, `metering`, `resilience`.
+- Ruff for lint/format; pytest + Hypothesis; import-linter contracts mirror ARCHITECTURE §3.
+- Tests never call live providers; use the mock provider or recorded fixtures. Live smoke tests are opt-in.
+- Commit messages: professional, imperative, reference requirement IDs; no generated-content attribution.
+
+## Commands
+
+Not defined yet — added in milestone M0.

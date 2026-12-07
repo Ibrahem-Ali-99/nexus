@@ -1,0 +1,167 @@
+# NEXUS — Security Architecture
+
+**Status:** Draft v2 (revised after independent security review) · Scope: gateway data plane, admin control plane, worker, evaluation pipeline, telemetry, supply chain.
+
+## 1. Security objectives
+
+1. **Confidentiality across tenants** — no tenant can read another tenant's prompts, responses, keys, usage, decisions, cache entries or routing data, directly or via side channels we can reasonably close.
+2. **Egress integrity** — content classified at a privacy tier or bound to a region is never sent to a destination below that tier or outside those regions. This applies to **every** outbound path, not only routing (§3.1).
+3. **Credential protection** — client API keys and provider keys cannot be recovered from storage, logs, traces or error messages.
+4. **Cost integrity** — a valid key cannot exceed hard budgets beyond token-estimation error (denial-of-wallet).
+5. **Supply-chain integrity** — dependencies, images, model files and build artefacts are pinned, verified and scanned.
+
+## 2. Trust boundaries
+
+```mermaid
+flowchart LR
+  subgraph Untrusted
+    CL[API clients]
+    PRV[LLM providers & responses]
+    DS[Uploaded eval datasets]
+    TA[Tenant admins]
+  end
+  subgraph Edge
+    ING[Public ingress / TLS]
+    AING[Admin ingress - private by default]
+  end
+  subgraph Trusted["NEXUS trust zone"]
+    GW[Gateway]
+    WK[Worker]
+    ADM[Admin API - separate port]
+    EG[Egress client / proxy]
+  end
+  subgraph Data
+    PG[(Postgres)]
+    RD[(Redis)]
+    KMS[KMS / secret store]
+    OBS[Telemetry sinks]
+  end
+  CL --> ING --> GW
+  TA --> AING --> ADM
+  DS --> ADM
+  GW & WK --> EG --> PRV
+  GW & WK & ADM --> PG & RD
+  GW & WK --> KMS
+  GW & WK --> OBS
+```
+
+**Model outputs are untrusted input.** NEXUS never executes or interprets them; the console renders them escaped. **Tenant admins are a distinct, partially trusted actor** — a malicious or compromised tenant admin must not be able to affect other tenants or the platform.
+
+## 3. Core invariants
+
+### 3.1 Egress invariant (ADR-013)
+Every outbound call carrying tenant content goes through one policy check — the same hard constraints as routing (allow-list, privacy tier ≥ effective classification, region ∈ allowed regions):
+
+| Path | Classification source |
+|---|---|
+| Inference (route, concrete alias, fallback, escalation, exploration, default model) | Request |
+| `/v1/embeddings` | Request |
+| Cache hit (re-check producing model's tier/region) | Request |
+| Judge / verifier / shadow scoring | Request or sampled record |
+| Admission and tenant eval runs | `eval_item.classification` (required field) |
+| Guardrail detectors (if remote) | Request |
+| Telemetry/trace exporters (Langfuse etc.) | Request; content never exported for `restricted` unless exporter is operator-marked `restricted` |
+
+Property tests assert "no egress below classification or outside region" at **every adapter call site**, not only in the router.
+
+### 3.2 Hardened egress client (SSRF defence)
+Single HTTP client used for all outbound calls:
+- `follow_redirects=False`; `trust_env=False` (ignore proxy env vars).
+- Resolve → validate → connect to the **pinned IP** on every new connection (including pool reconnects), preserving SNI/Host; prevents DNS rebinding.
+- Reject loopback, private, link-local, CGNAT, unspecified (`0.0.0.0`, `::`), IPv4-mapped IPv6 and non-canonical IP encodings, cloud metadata (`169.254.169.254`, `fd00:ec2::254`) and cluster CIDRs. Private-range allowances are **operator-only and per tenant**.
+- Upstream error bodies are not echoed to clients (prevents readable SSRF and key leakage).
+- BYO endpoints egress through a separate egress proxy with its own network policy (production topology).
+
+### 3.3 Classification precedence
+Effective classification = `max(tenant floor, key floor, client-requested, detector result if enabled)`. Client values can only raise it. All inputs and the result are stored in the decision record.
+
+## 4. Authentication and authorisation
+
+- **Client keys:** `nx-<env>-<prefix>-<secret>`; 256-bit CSPRNG secret; stored as HMAC-SHA-256(pepper_v, secret) with `pepper_id` stored per key (rotation without mass invalidation); constant-time compare. A slow KDF is unnecessary for 256-bit random secrets. Revocation propagated via Redis pub/sub (near-immediate), with the 60 s cache TTL only as a backstop.
+- **Admin:** separate port, not exposed through public ingress by default. Dev bootstrap token only with explicit `NEXUS_DEV_BOOTSTRAP=1`, single-use, expiring, and the process refuses to start with it on a non-loopback bind. Production (P2): OIDC with `iss`/`aud`/`exp` validation, MFA required via `amr`/`acr`, short-lived tokens; CSRF protection for the console.
+- **Authorisation matrix** (maintained in this doc when the admin API is implemented): roles `operator` (platform), `tenant_admin`, `viewer`, `evaluator`. Global model deployments, prices and privacy tiers are **operator-only**. Tenant-owned deployments default to tier `public` until operator attestation. Policy artefact upload is not offered; tenants request server-side builds from their datasets.
+
+## 5. Database isolation (RLS)
+
+- App connects as a non-owner role; `FORCE ROW LEVEL SECURITY` on all tenant tables; policies on partitioned **parents** with no direct partition grants.
+- Tenant context via `set_config('nexus.tenant_id', $1, true)` (transaction-local) inside explicit transactions; connection checkout resets state; policies use `current_setting('nexus.tenant_id', true)` and evaluate to no rows when unset.
+- Separate `USING` and `WITH CHECK` clauses; global rows (`tenant_id IS NULL`) are readable but writable only by the operator role.
+- **Auth bootstrap:** key lookup before the tenant is known uses a narrow `SECURITY DEFINER` function `auth_lookup(hash)` returning only principal fields.
+- **Batch writers and the worker** group writes by tenant and set tenant context per transaction; only a separate maintenance role (retention, partition management) has `BYPASSRLS`, and it is not used by request-serving code.
+- **Limit acknowledged:** RLS protects against a *missing filter*, not against SQL injection or a compromised app process, which can set any tenant id. Parameterised queries only; no dynamic SQL from input.
+
+## 6. Threat model (STRIDE summary)
+
+| # | Threat | Mitigation |
+|---|---|---|
+| T1 | Stolen client key | Hashed storage, scopes, expiry, rate/concurrency/budget limits, pub/sub revocation |
+| T2 | Admin takeover | Separate port, explicit dev bootstrap, OIDC+MFA in production |
+| T3 | Router policy poisoning via tenant data | Tenant data only affects that tenant's policy; regression gate; audit on activation |
+| T4 | Repudiation / audit tampering | §8 audit design |
+| T5 | Cross-tenant disclosure | RLS (§5), tenant+project-scoped encrypted cache, tenant-scoped indices, isolation suite through the real pooler |
+| T6 | Content in telemetry | Content off by default; collector-side redaction processor as defence in depth; tests assert no content in spans/logs |
+| T7 | Provider-key leakage | Error sanitisation; keys decrypted into memory with TTL; never logged |
+| T8 | Privacy-tier / residency violation on any egress path | §3.1 invariant, region constraint, property and fault-injection tests |
+| T9 | Denial-of-wallet | Rate + concurrency limits before expensive stages, size limits, per-attempt worst-case reservation, hard budgets fail closed |
+| T10 | SSRF / DNS rebinding | §3.2 |
+| T11 | Prompt injection | Not preventable at a gateway; optional classifier; documented as risk-reduction only |
+| T12 | Cache poisoning / cross-scope cache read | Cache scoped by tenant+project+classification; constraint re-check on hit; entries only from successful, unflagged responses |
+| T13 | RLS bypass | §5 |
+| T14 | Supply chain | §9 |
+| T15 | **Malicious artefact → code execution** | No uploaded binaries; server-built data-only artefacts (npz/safetensors + JSON schema; no pickle/joblib/torch pickles); NEXUS-signed and hash-verified on load; artefact URIs restricted to internal storage (ADR-018) |
+| T16 | **Malicious tenant admin** | Operator-only tier attestation and global config; authorisation matrix; per-tenant private-range egress allowances |
+| T17 | Configuration disclosure via responses | Coarse reason codes to callers; detailed reasons only in admin-visible decision records; header exposure configurable per key |
+| T18 | **Redis compromise** | Cache values encrypted with tenant cache DEK; budgets rebuildable from Postgres ledger; auth cache holds no secrets |
+| T19 | **Backup/restore bypassing deletion** | Crypto-shredding ledger re-applied after restore; backup expiry ≤ erasure SLA |
+| T20 | **Untrusted eval uploads** | Size/row/schema limits; linear-time regex engine (RE2) for rubrics; spreadsheet-formula escaping on export; code-based scorers only in a sandbox with no network and no secrets |
+| T21 | Insider / DB operator tampering | Audit hash chain anchored externally (§8) |
+
+## 7. Data protection, retention and deletion
+
+**Encryption:** AEAD with associated data = `(tenant_id, table, column, row_id)` to prevent ciphertext swapping. **Separate DEKs per purpose** (content, cache, eval data, BYOK provider keys) per tenant, wrapped by a KMS key with per-tenant encryption context; `key_version` column and rotation runbook (OP-3). Dev uses a local key file outside the repository.
+
+**Data inventory (retention defaults are proposals for owner review):**
+
+| Store | Content? | Protection | Retention / deletion |
+|---|---|---|---|
+| `request_log`, compact decision records | No content | RLS | 13 months (configurable); partition drop |
+| Full decision records | No content | RLS | 30 days |
+| `request_content` (P2 opt-in) | Yes | Content DEK | Tenant-configured (default 30 days) |
+| Exact cache (Redis) | Yes | Cache DEK | TTL ≤ tenant retention; namespace purge |
+| Eval items, references | Yes | Eval DEK | Until deleted; purge on tenant deletion |
+| Item embeddings, tenant indices, policy artefacts | Derived (embeddings can be partially inverted) | Eval DEK / tenant storage | Deleted and policy rebuilt on dataset deletion |
+| Usage spill files, Redis streams | No content | Local disk / Redis | Until flushed |
+| Logs, traces | No content (unless P2 opt-in) | — | Platform log retention |
+| Langfuse / external exporters | Possibly | Separate system | Documented as a separate copy; tenant must configure retention there |
+| Audit log | Metadata | Insert-only | ≥ 1 year (owner decision) |
+| Backups / PITR WAL | All of the above | Encrypted backups | Expiry ≤ erasure SLA; shredding ledger re-applied on restore |
+
+**Deletion:** tenant deletion = soft delete → hard-delete job after grace period + DEK destruction (crypto-shredding of encrypted stores) recorded in a shredding ledger. **Per-subject erasure (P2):** delete by request IDs or tenant-supplied subject tag across all stores above. Erasure is covered by an automated test.
+
+## 8. Audit logging
+
+Insert-only role (UPDATE/DELETE revoked; trigger rejects them); each row carries a hash chain over the previous row, periodically anchored to external append-only (WORM) storage. Events: all control-plane writes (before/after), key create/revoke/use-failure, auth failures, `policy_blocked`, privacy/region exclusions, BYOK decryption, policy activation, data export and deletion. NEXUS's own audit trail cannot be disabled via API.
+
+## 9. Supply-chain and build security
+
+- Hash-pinned lockfiles (Python and npm); per-dependency justification and licence check; **7-day cool-down** for non-security updates; packages taken under the security-fix exception require provenance/attestation verification.
+- CI actions pinned by commit SHA; least-privilege tokens; no long-lived cloud credentials.
+- Security scanners pinned and verified (the March 2026 LiteLLM compromise started from a compromised CI scanner).
+- **All container images pinned by digest** (Postgres, Redis, Ollama, vLLM, observability).
+- **Model files** (embedding model, Presidio/spaCy models, classifiers, judges) baked or vendored with SHA-256 pins; no runtime downloads (`HF_HUB_OFFLINE=1`); only safetensors/ONNX, never pickle checkpoints.
+- SBOM per image; image signing when a registry is introduced; secret scanning pre-commit and in CI.
+
+## 10. Guardrails
+
+Guardrails are probabilistic controls, not security boundaries. Detectors run locally (or are treated as egress, §3.1). The PII detector can only **raise** classification and fails closed for classification; advisory checks fail open with metrics. Effectiveness (precision/recall, TPR at fixed FPR) is measured and published (EVALUATION_STRATEGY §6).
+
+## 11. Security testing
+
+Isolation suite (through the real pooler) and egress/privacy property tests on every PR; SAST, dependency audit, secret scan, image scan in CI; DAST (ZAP baseline) nightly (P2); fault-injection for fail-closed paths; budget race tests across fallbacks, Redis restart and gateway crash; erasure test; manual threat-model review whenever a trust boundary changes.
+
+## 12. Known limitations
+
+- Prompt injection cannot be prevented by a gateway.
+- Within-tenant side channels (cache timing, routing headers) remain; cross-tenant timing leakage via shared provider quotas is acknowledged, not mitigated in MVP.
+- `zdr` tier relies on contractual provider claims that NEXUS cannot verify technically.
+- A compromised gateway process can unwrap DEKs it is authorised for; per-tenant KMS encryption context limits blast radius only where the KMS supports it.
