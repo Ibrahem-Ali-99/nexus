@@ -1,0 +1,284 @@
+{
+  "run_id": "m2b-20261207T184749Z-a6f77ec3",
+  "started_utc": "20261207T184749Z",
+  "duration_seconds": 304.8,
+  "environment": {
+    "git_sha": "a6f77ec35aee1889a578c2e31b59f12a8314055f",
+    "git_dirty": false,
+    "python": "3.12.13",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "machine": "AMD64",
+    "cpu_count": 16,
+    "packages": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "onnxruntime": "1.32.0",
+      "tokenizers": "0.23.3",
+      "nexus": "0.1.0"
+    },
+    "numpy_config": "Build Dependencies:\n  blas:\n    detection method: pkgconfig\n    found: true\n    include directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\n    lib directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\n    name: scipy-openblas\n    openblas configuration: OpenBLAS 0.3.34.237.2  USE64BITINT DYNAMIC_ARCH NO_AFFINITY\n      SkylakeX MAX_THREADS=24\n    pc file directory: D:/a/numpy-release/numpy-release/.openblas\n    version: 0.3.34.237.2\n  lapack:\n    detection method: pkgconfig\n    found: true\n    include directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\n    lib directory: C:/Users/runneradmin/AppData/Local/Temp/cibw-run-4tkbs59h/cp312-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\n    name: scipy-openblas\n    openblas configuration: OpenBLAS 0.3.34.237.2  USE64BITINT DYNAMIC_ARCH NO_AFFINITY\n      SkylakeX MAX_THREADS=24\n    pc file directory: D:/a/numpy-release/numpy-release/.openblas\n    version: 0.3.34.237.2\nCompilers:\n  c:\n    commands: cl\n    linker: link\n    name: msvc\n    version: 19.44.35230\n  c++:\n    commands: cl\n    linker: link\n    name: msvc\n    version: 19.44.35230\n  cython:\n    commands: cython\n    linker: cython\n    name: cython\n    version: 3.3.1\nMachine Information:\n  build:\n    cpu: x86_64\n    endian: little\n    family: x86_64\n    system: windows\n  host:\n    cpu: x86_64\n    endian: little\n    family: x86_64\n    system: windows\nPython Information:\n  path: C:\\Users\\runneradmin\\AppData\\Local\\Temp\\build-env-sczvyqrc\\Scripts\\python.exe\n  version: '3.12'\nSIMD Extensions:\n  baseline:\n  - X86_V2\n  found:\n  - X86_V3\n\n"
+  },
+  "configs": {
+    "llmrouterbench-performance-cost": {
+      "suite": "llmrouterbench-performance-cost",
+      "cost_policy": "impute_median",
+      "seed": 20261207,
+      "cluster_threshold": 0.9,
+      "fractions": [
+        [
+          "train",
+          0.45
+        ],
+        [
+          "dev",
+          0.15
+        ],
+        [
+          "calib",
+          0.15
+        ],
+        [
+          "test",
+          0.15
+        ],
+        [
+          "sealed",
+          0.1
+        ]
+      ],
+      "k_grid": [
+        10,
+        25,
+        50,
+        100
+      ],
+      "temperature_grid": [
+        0.02,
+        0.05,
+        0.1
+      ],
+      "prior_grid": [
+        1.0,
+        5.0,
+        20.0
+      ],
+      "mu_max": 1000.0,
+      "mu_min": 0.001,
+      "mu_count": 200,
+      "alpha": 0.95,
+      "delta": 0.05,
+      "hull_step": 0.02,
+      "bootstrap_resamples": 2000,
+      "e4_repeats": 200,
+      "near_duplicate_sensitivity_similarity": 0.8
+    },
+    "autobench-arb-2026-10": {
+      "suite": "autobench-arb-2026-10",
+      "cost_policy": "impute_median",
+      "seed": 20261207,
+      "cluster_threshold": 0.9,
+      "fractions": [
+        [
+          "train",
+          0.45
+        ],
+        [
+          "dev",
+          0.15
+        ],
+        [
+          "calib",
+          0.15
+        ],
+        [
+          "test",
+          0.15
+        ],
+        [
+          "sealed",
+          0.1
+        ]
+      ],
+      "k_grid": [
+        10,
+        25,
+        50,
+        100
+      ],
+      "temperature_grid": [
+        0.02,
+        0.05,
+        0.1
+      ],
+      "prior_grid": [
+        1.0,
+        5.0,
+        20.0
+      ],
+      "mu_max": 1000.0,
+      "mu_min": 0.001,
+      "mu_count": 200,
+      "alpha": 0.95,
+      "delta": 0.05,
+      "hull_step": 0.02,
+      "bootstrap_resamples": 2000,
+      "e4_repeats": 200,
+      "near_duplicate_sensitivity_similarity": 0.8
+    }
+  },
+  "data": {
+    "llmrouterbench-performance-cost": {
+      "manifest": "data/manifests/llmrouterbench.json",
+      "files_digest": "8629513f8c483611149cfbd6d777ed15eee710cf0a15703289fb37b960d0b8f6",
+      "load_report": {
+        "files_read": 129,
+        "files_ignored_other_model": 3,
+        "items_per_source_raw": {
+          "aime": 60,
+          "arenahard": 750,
+          "gpqa": 198,
+          "hle": 2158,
+          "livecodebench": 1055,
+          "livemathbench": 121,
+          "mmlupro": 3000,
+          "simpleqa": 4326,
+          "swe-bench": 500,
+          "tau2": 278
+        },
+        "items_dropped_incomplete": {
+          "aime": 0,
+          "arenahard": 0,
+          "gpqa": 0,
+          "hle": 0,
+          "livecodebench": 0,
+          "livemathbench": 0,
+          "mmlupro": 0,
+          "simpleqa": 0,
+          "swe-bench": 0
+        },
+        "items_dropped_prompt_mismatch": {
+          "aime": 0,
+          "arenahard": 1,
+          "gpqa": 0,
+          "hle": 1,
+          "livecodebench": 0,
+          "livemathbench": 0,
+          "mmlupro": 0,
+          "simpleqa": 0,
+          "swe-bench": 0
+        },
+        "sources_dropped_missing_model": {
+          "tau2": [
+            "gpt-5-chat"
+          ]
+        },
+        "items_kept_per_source": {
+          "aime": 60,
+          "arenahard": 749,
+          "gpqa": 198,
+          "hle": 2157,
+          "livecodebench": 1055,
+          "livemathbench": 121,
+          "mmlupro": 3000,
+          "simpleqa": 4326,
+          "swe-bench": 500
+        },
+        "invalid_cost_records": {
+          "aime": 12,
+          "arenahard": 87,
+          "gpqa": 0,
+          "hle": 1481,
+          "livecodebench": 216,
+          "livemathbench": 42,
+          "mmlupro": 234,
+          "simpleqa": 54,
+          "swe-bench": 99
+        },
+        "files_skipped_not_selected": 0
+      },
+      "fingerprint": "4677d28c49fb8e10cb7de695d93da656937f71ab44c509c431330df0b4e8870b",
+      "embeddings_sha256": "b57bbce96751d95b39a6357899578e56365c3e6a67a8adc9f1b460f8ceb914a3"
+    },
+    "autobench-arb-2026-10": {
+      "manifest": "data/manifests/autobench_arb_2026_10.json",
+      "files_digest": "36e9e6270fdecf3859dd56f682532d813ad4ddd18adb1af001d27d70e1168343",
+      "load_report": {
+        "questions": 252,
+        "pool_models": 20,
+        "rows_ignored_other_model": 388,
+        "cells_missing_score_per_model": {
+          "Qwen3.5-9b": 29,
+          "Deepseek-v4-flash-0731": 7,
+          "Nemotron-3.5-lightning": 0,
+          "Gpt-oss-120b": 0,
+          "Gemma-4-31b-it": 0,
+          "Hy3": 0,
+          "Gpt-5.6-luna": 1,
+          "Minimax-m3": 8,
+          "Muse-glimmer-30b": 0,
+          "Gemini-3.7-flash": 1,
+          "Kimi-k2.6": 14,
+          "Grok-4.3": 0,
+          "GLM-5.2": 5,
+          "Nemotron-3-ultra-550b-a55b": 8,
+          "Muse-spark-1.2": 1,
+          "GLM-5.3": 9,
+          "Qwen3.8-max": 6,
+          "Grok-4.6": 5,
+          "Gpt-5.6-sol": 4,
+          "Claude-sonnet-5": 9
+        },
+        "cells_missing_row_per_model": {
+          "Qwen3.5-9b": 0,
+          "Deepseek-v4-flash-0731": 0,
+          "Nemotron-3.5-lightning": 0,
+          "Gpt-oss-120b": 0,
+          "Gemma-4-31b-it": 0,
+          "Hy3": 0,
+          "Gpt-5.6-luna": 0,
+          "Minimax-m3": 0,
+          "Muse-glimmer-30b": 0,
+          "Gemini-3.7-flash": 0,
+          "Kimi-k2.6": 0,
+          "Grok-4.3": 0,
+          "GLM-5.2": 0,
+          "Nemotron-3-ultra-550b-a55b": 0,
+          "Muse-spark-1.2": 0,
+          "GLM-5.3": 0,
+          "Qwen3.8-max": 0,
+          "Grok-4.6": 0,
+          "Gpt-5.6-sol": 0,
+          "Claude-sonnet-5": 0
+        },
+        "items_dropped_incomplete": 49,
+        "items_kept_per_family": {
+          "coding": 15,
+          "creative_synthesis": 23,
+          "math_reasoning": 43,
+          "planning_agentic": 31,
+          "world_knowledge": 91
+        },
+        "invalid_cost_cells": 2,
+        "cells_missing_tokens": 0
+      },
+      "cross_suite_dedup": {
+        "similarity_threshold": 0.9,
+        "items_before": 203,
+        "items_dropped": 0,
+        "max_similarity_to_suite1_quantiles": {
+          "0.5": 0.430778120095945,
+          "0.9": 0.5293257480170307,
+          "1.0": 0.6217647904030543
+        }
+      },
+      "fingerprint": "c65ca7e69bb278e7947da65a53727c560bca672e1b723876754a28ed9cb51760",
+      "embeddings_sha256": "6481b099741b412b0675cdbb5573bb5ac46797791592e122ecffd15912645d04"
+    }
+  },
+  "embedding_model": {
+    "name": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+  },
+  "sealed_splits": "sealed outcomes (scores, costs) are never used; sealed items take part only in label-free steps over the full data (clustering, split assignment, train-donor imputation bookkeeping, fingerprints) and suite-1 sealed prompt embeddings in the cross-suite deduplication"
+}
