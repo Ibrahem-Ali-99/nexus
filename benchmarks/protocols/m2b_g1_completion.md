@@ -226,6 +226,37 @@ All recorded 2026-12-07, before the committed M2b run.
 4. **Consequences of suite-2 size, as pre-registered** (not changes):
    - 203 of 252 questions are complete cases, and no cross-suite duplicate is found.
    - Calib holds 32 items, so every family has fewer than 20 calib items, and the §4 merge
-     rule puts all five into one `small` group. On suite 2 the floor constraint therefore
-     reduces to a pooled floor of 0.90, which the pooled 0.95 constraint already implies. The
-     floor analysis on suite 2 is uninformative and is reported as such.
+     rule puts all five into one `small` group equal to all of calib. On suite 2 the floor
+     constraint therefore reduces to a pooled bound on `q − 0.90·q_r`. That bound is
+     non-binding next to the pooled 0.95 bound unless the reference mean's own lower bound is
+     ≤ 0. The suite-2 floor analysis is uninformative and is reported as such
+     (`floors_reduce_to_one_pooled_group`).
+5. **Independent pre-run reviews (2026-12-07)** — a statistical review and an implementation
+   review, read-only, of commit f74c687. Neither found a blocking issue. Applied before the
+   committed run:
+   - HLE shift flag: decided by dev only. Before, a test-row hit could set it, contrary to §8.
+     The test row is reported with its own `criterion_met`.
+   - HLE KS: train-side nearest similarities are **leave-cluster-out** (same-cluster
+     near-duplicates excluded), so they are comparable with dev/test. KS is labelled approximate
+     because items are clustered.
+   - HLE reference-score shift: the Welch normal CI is replaced by a **cluster bootstrap**
+     percentile CI (2000 resamples, seed 20261207), because scores are binary and clustered.
+   - C2 σ²: leave-cluster-out residuals replace leave-one-out ones. Remaining caveats: the
+     smoothing prior still includes the held-out item, and imputed train cells shrink the
+     variance slightly.
+   - Reporting changes:
+     - token R² values are labelled *univariate* (they do not partition variance);
+     - per-model AUC reports positive/negative counts;
+     - the slack-share definition is written into the output;
+     - per-group calib item/cluster counts are reported for the floors;
+     - the grid-boundary flag uses the effective (capped) k.
+   - Run validity: suite-1 reproduction now compares the **entire** committed `results.json`,
+     apart from the new p-value key. A non-reproducing run gets G1 verdict `INVALID` and is
+     written only to `benchmarks/scratch/`.
+   - Wording: sealed **outcomes** are never used. Sealed items take part only in label-free
+     steps: clustering, split assignment, fingerprints, and, for suite-1 sealed prompts,
+     cross-suite deduplication.
+   - Loader: rows absent from the matrix are counted, and malformed numbers raise
+     `DatasetValidationError`.
+   - Known limitation, disclosed: the floor IUT uses cluster-robust t bounds on families with
+     few calib clusters, so its level is approximate.

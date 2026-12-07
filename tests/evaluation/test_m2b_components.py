@@ -8,8 +8,8 @@ import pytest
 from nexus.evaluation.baselines import rule_family
 from nexus.evaluation.cost_study import (
     CostEstimators,
-    _leave_one_out_neighbours,
     choose_estimator,
+    leave_cluster_out_neighbours,
 )
 from nexus.evaluation.hle import auc
 from nexus.evaluation.stats import bootstrap_p_value
@@ -105,17 +105,21 @@ def _index(n: int = 30, seed: int = 0) -> tuple[KnnPredictor, np.ndarray, np.nda
     return KnnPredictor(emb, rng.random((n, 2)), costs), emb, costs
 
 
-def test_leave_one_out_neighbours_never_contain_self() -> None:
-    predictor, emb, _ = _index()
-    loo = _leave_one_out_neighbours(predictor, emb, 5)
-    assert loo.index.shape == (30, 5)
-    assert not np.any(loo.index == np.arange(30)[:, None])
+def test_leave_cluster_out_neighbours_exclude_the_whole_cluster() -> None:
+    _, emb, _ = _index()
+    emb = np.concatenate([emb, emb[:5]])  # exact duplicates of items 0..4
+    clusters = np.r_[np.arange(30), np.arange(5)]
+    loo = leave_cluster_out_neighbours(emb, clusters, 5)
+    assert loo.index.shape == (35, 5)
+    assert not np.any(clusters[loo.index] == clusters[:, None])
+    assert np.all(loo.similarity < 1.0 - 1e-9)  # duplicates are never each other's neighbour
+    assert np.all(np.diff(loo.similarity, axis=1) <= 0)
 
 
 def test_cost_estimators() -> None:
     predictor, emb, costs = _index()
     config = KnnConfig(k=5, temperature=0.05, prior_strength=1.0)
-    estimators = CostEstimators(predictor, emb, costs, config)
+    estimators = CostEstimators(predictor, emb, costs, config, np.arange(30))
     neighbours = predictor.neighbours(emb[:3], 5)
     np.testing.assert_allclose(estimators.predict("C1", neighbours), np.tile(costs.mean(0), (3, 1)))
     np.testing.assert_array_equal(
@@ -129,7 +133,7 @@ def test_cost_estimators() -> None:
     with pytest.raises(ValueError, match="unknown"):
         estimators.predict("C9", neighbours)
     with pytest.raises(ValueError, match="positive"):
-        CostEstimators(predictor, emb, np.zeros_like(costs), config)
+        CostEstimators(predictor, emb, np.zeros_like(costs), config, np.arange(30))
 
 
 def test_weighted_median_with_one_dominant_neighbour() -> None:
@@ -137,7 +141,7 @@ def test_weighted_median_with_one_dominant_neighbour() -> None:
     costs = np.array([[1.0], [2.0], [3.0]])
     predictor = KnnPredictor(emb, np.zeros((3, 1)), costs)
     config = KnnConfig(k=3, temperature=0.01, prior_strength=0.0)
-    estimators = CostEstimators(predictor, emb, costs, config)
+    estimators = CostEstimators(predictor, emb, costs, config, np.arange(3))
     neighbours = predictor.neighbours(emb[[0]], 3)
     assert estimators.predict("C3", neighbours)[0, 0] == 1.0
 

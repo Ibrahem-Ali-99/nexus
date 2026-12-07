@@ -64,6 +64,7 @@ def test_loads_complete_cases_and_maps_scores(tmp_path: Path) -> None:
     assert report.items_dropped_incomplete == 1
     assert report.rows_ignored_other_model == 1
     assert report.cells_missing_score_per_model == {"m1": 1, "m2": 0}
+    assert report.cells_missing_row_per_model == {"m1": 0, "m2": 0}
     assert report.invalid_cost_cells == 1
     assert set(report.files_sha256) == set(AUTOBENCH_FILES)
     assert "\n" in dataset.prompts[0]
@@ -89,3 +90,13 @@ def test_rejects_malformed_matrix(
 def test_rejects_duplicate_questions(tmp_path: Path) -> None:
     with pytest.raises(DatasetValidationError, match="duplicate prompt_id"):
         load_autobench(_write(tmp_path, [], [("q1", "a"), ("q1", "b")]))
+
+
+def test_missing_rows_and_tokens_are_counted(tmp_path: Path) -> None:
+    no_tokens = _cell("q1", "m2") | {"input_tokens": "", "output_tokens": ""}
+    matrix = [_cell("q1", "m1"), no_tokens, _cell("q2", "m1")]  # (q2, m2) and q3 have no rows
+    dataset, report = load_autobench(_write(tmp_path, matrix, QUESTIONS))
+    assert dataset.item_ids == ("q1",)
+    assert report.cells_missing_row_per_model == {"m1": 1, "m2": 2}
+    assert report.cells_missing_tokens == 1
+    assert dataset.cost_invalid.tolist() == [[False, True]]

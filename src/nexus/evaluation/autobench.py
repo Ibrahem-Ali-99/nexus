@@ -39,6 +39,7 @@ class AutoBenchLoadReport:
     pool_models: int = 0
     rows_ignored_other_model: int = 0
     cells_missing_score_per_model: dict[str, int] = field(default_factory=dict)
+    cells_missing_row_per_model: dict[str, int] = field(default_factory=dict)
     items_dropped_incomplete: int = 0
     items_kept_per_family: dict[str, int] = field(default_factory=dict)
     invalid_cost_cells: int = 0
@@ -53,7 +54,7 @@ def _sha256(path: Path) -> str:
 def _float(text: str, what: str) -> float:
     try:
         value = float(text)
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         msg = f"{what}: not a number: {text!r}"
         raise DatasetValidationError(msg) from error
     if not np.isfinite(value):
@@ -129,8 +130,9 @@ def load_autobench(root: Path) -> tuple[RoutingDataset, AutoBenchLoadReport]:  #
             scores[i, j] = (score - SCORE_MIN) / (SCORE_MAX - SCORE_MIN)
             costs[i, j] = _float(row["cost"], f"cost {where}")
             if row["input_tokens"] == "" or row["output_tokens"] == "":
-                # Token counts are descriptive only; a scored cell without them keeps its cost
-                # but is flagged so the cost study excludes it.
+                # Without token counts the cell's cost accounting cannot be checked: flag it
+                # cost-invalid, so the primary analysis imputes it from train donors and the
+                # cost study excludes it.
                 report.cells_missing_tokens += 1
                 invalid[i, j] = True
             else:
@@ -138,6 +140,9 @@ def load_autobench(root: Path) -> tuple[RoutingDataset, AutoBenchLoadReport]:  #
                 # output_tokens includes reasoning tokens (OpenRouter completion accounting).
                 completion_tokens[i, j] = _float(row["output_tokens"], f"output_tokens {where}")
     report.cells_missing_score_per_model = {m: missing_score.get(m, 0) for m in models}
+    report.cells_missing_row_per_model = dict(
+        zip(models, (~seen).sum(axis=0).tolist(), strict=True)
+    )
 
     # Billed cost <= 0 is not a plausible price for a generated answer: flag for imputation.
     invalid |= costs <= 0

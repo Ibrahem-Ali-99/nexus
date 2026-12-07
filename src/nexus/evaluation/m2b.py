@@ -44,6 +44,7 @@ from nexus.evaluation.m2 import (
     LabInputs,
     LabResult,
     M2Config,
+    _json_safe,
     _verdict,
     _write_json,
     _write_rows,
@@ -265,6 +266,16 @@ def describe_policy(
     return out
 
 
+def _group_sizes(fit: LabFit, groups: dict[str, list[str]]) -> dict[str, dict[str, int]]:
+    sources = np.array([fit.pool_sources[i] for i in fit.calib_pos.tolist()])
+    clusters = fit.pool_clusters[fit.calib_pos]
+    sizes = {}
+    for name, members in groups.items():
+        mask = np.isin(sources, members)
+        sizes[name] = {"items": int(mask.sum()), "clusters": len(np.unique(clusters[mask]))}
+    return sizes
+
+
 def constraint_analysis(
     inputs: LabInputs, fit: LabFit, config: M2Config, constraint: Constraint
 ) -> tuple[dict[str, Any], dict[str, FloatArray]]:
@@ -291,6 +302,11 @@ def constraint_analysis(
     result = {
         "constraint": asdict(constraint),
         "floor_groups": groups if constraint.floor_alpha is not None else None,
+        "floor_group_calib_sizes": _group_sizes(fit, groups)
+        if constraint.floor_alpha is not None
+        else None,
+        "floors_reduce_to_one_pooled_group": constraint.floor_alpha is not None
+        and len(groups) == 1,
         "policies": {
             n: describe_policy(families[n], point[n], fit, items[n], config.delta) for n in families
         },
@@ -303,7 +319,9 @@ def constraint_analysis(
 def cost_study(inputs: LabInputs, fit: LabFit, config: M2Config) -> dict[str, Any]:
     ds, assignment, emb = inputs.dataset, inputs.assignment, inputs.embeddings
     train, dev = assignment.indices(Split.TRAIN), assignment.indices(Split.DEV)
-    estimators = CostEstimators(fit.predictor, emb[train], ds.costs[train], fit.knn_config)
+    estimators = CostEstimators(
+        fit.predictor, emb[train], ds.costs[train], fit.knn_config, assignment.clusters[train]
+    )
     dev_neighbours = fit.predictor.neighbours(emb[dev], fit.knn_config.k)
     valid_dev = ~ds.cost_invalid[dev]
     predictions = {name: estimators.predict(name, dev_neighbours) for name in ESTIMATORS}
@@ -415,7 +433,7 @@ def sensitivity(inputs: LabInputs, fit: LabFit, config: M2Config) -> dict[str, A
         "dev_brier_table": table,
         "extended_best": best,
         "m2_selected": selected,
-        "grid_boundary_flag": best["k"] == max(EXTENDED_K)
+        "grid_boundary_flag": best["k_effective"] == min(max(EXTENDED_K), fit.predictor.size)
         or best["temperature"] == max(EXTENDED_T),
         "near_best_threshold_relative": NEAR_BEST_BRIER,
         "evaluated": evaluated,
@@ -525,11 +543,23 @@ def cross_suite_duplicates(
     return best >= threshold, best
 
 
-def _committed_m2(results_dir: Path) -> dict[str, Any]:
-    e2: dict[str, Any] = json.loads(
-        (REPO_ROOT / results_dir / "results.json").read_text(encoding="utf-8")
-    )["e2"]
-    return e2
+def reproduces_committed(rerun: dict[str, Any], committed: dict[str, Any]) -> list[str]:
+    """Keys whose values differ between a re-run of M2 and its committed results.json.
+
+    The only allowed difference is the new ``e2.bootstrap_p_two_sided`` key, which the
+    committed M2 run predates. Floats round-trip exactly through JSON, so equality is exact.
+    """
+    candidate = json.loads(json.dumps(_json_safe(rerun), allow_nan=False))
+    candidate["e2"].pop("bootstrap_p_two_sided", None)
+    differing = sorted(
+        k for k in set(candidate) | set(committed) if candidate.get(k) != committed.get(k)
+    )
+    differing += sorted(
+        f"e2.{k}"
+        for k in set(candidate.get("e2", {})) | set(committed.get("e2", {}))
+        if candidate.get("e2", {}).get(k) != committed.get("e2", {}).get(k)
+    )
+    return differing
 
 
 def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 (one linear runner)
@@ -578,11 +608,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 (one linear run
     suite1 = run_suite(inputs1, config1, hle_source="hle")
     suite2 = run_suite(inputs2, config2, hle_source=None)
 
-    committed = _committed_m2(Path(SUITE1_COMMITTED_RUN))
-    rerun = suite1.results["primary_g1"]
-    reproduced = rerun["point_delta_usd"] == committed["point_delta_usd"] and list(
-        rerun["ci95_delta_usd"]
-    ) == list(committed["ci95_delta_usd"])
+    committed = json.loads(
+        (REPO_ROOT / SUITE1_COMMITTED_RUN / "results.json").read_text(encoding="utf-8")
+    )
+    differing = reproduces_committed(suite1.primary.results, committed)
+    reproduced = not differing
+    if not reproduced:  # protocol §3: the run is invalid; never write it as a result
+        results_dir = Path("benchmarks/scratch")
     primary = {
         config1.suite: suite1.results["primary_g1"],
         config2.suite: suite2.results["primary_g1"],
@@ -595,9 +627,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 (one linear run
         "protocol": PROTOCOL,
         "suite1_reproduces_committed_m2": {
             "committed_run": SUITE1_COMMITTED_RUN,
+            "compared": "entire results.json (all of E2, E4, exploratory)",
             "reproduced_exactly": reproduced,
+            "differing_keys": differing,
         },
-        "g1_primary": g1_decision(primary),
+        "g1_primary": g1_decision(primary)
+        if reproduced
+        else {"verdict": "INVALID", "reason": "suite 1 did not reproduce the committed M2 run"},
         "g1_strengthened_secondary": g1_decision(strengthened),
         "suites": {config1.suite: suite1.results, config2.suite: suite2.results},
     }
@@ -639,7 +675,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 (one linear run
             },
         },
         "embedding_model": {"name": MINILM_L6_V2.name, "revision": MINILM_L6_V2.revision},
-        "sealed_splits": "never indexed by M2b analyses",
+        "sealed_splits": "sealed outcomes (scores, costs) are never used; sealed items take "
+        "part only in label-free steps over the full data (clustering, split assignment, "
+        "train-donor imputation bookkeeping, fingerprints) and suite-1 sealed prompt embeddings "
+        "in the cross-suite deduplication",
     }
     out_dir.mkdir(parents=True, exist_ok=False)
     _write_json(out_dir / "run.json", run)
@@ -661,11 +700,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 (one linear run
         )
     g1 = results["g1_primary"]
     print(f"{run_id}: G1 primary {g1['verdict']}; suite-1 reproduced={reproduced}")
-    for suite, row in g1["per_suite"].items():
+    for suite, row in g1.get("per_suite", {}).items():
         print(
             f"  {suite}: delta={row['point_delta_usd']:.6f} CI={row['ci95_delta_usd']} "
             f"p={row['bootstrap_p_two_sided']:.4f} {row['verdict']}"
         )
+    if not reproduced:
+        print(f"suite 1 differs from {SUITE1_COMMITTED_RUN} at {differing}", file=sys.stderr)
     return 0 if reproduced else 3
 
 

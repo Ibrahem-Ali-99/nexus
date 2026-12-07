@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
 import pytest
 
-from nexus.evaluation.m2 import LabInputs, build_inputs, fit_lab, run_lab
+from nexus.evaluation.m2 import LabInputs, _json_safe, build_inputs, fit_lab, run_lab
 from nexus.evaluation.m2b import (
     FLOOR_ALPHA,
     SMALL_GROUP,
@@ -17,8 +18,10 @@ from nexus.evaluation.m2b import (
     floor_groups,
     g1_decision,
     make_certifiable,
+    reproduces_committed,
     run_suite,
 )
+from nexus.routing.calibration import learn_then_test_all
 from tests.evaluation.test_m2 import CONFIG, synthetic
 
 
@@ -102,6 +105,19 @@ def test_pooled_certification_matches_m2_and_floors_are_never_looser(inputs: Lab
     # Group counts partition the calib items.
     total = sum(t.counts.sum() for t in floors.calib_statistics[1:])
     assert total == len(fit.calib_pos)
+    pooled_index = learn_then_test_all(list(pooled.calib_statistics), CONFIG.delta).selected
+    floor_index = learn_then_test_all(list(floors.calib_statistics), CONFIG.delta).selected
+    assert (floor_index or 0) <= (pooled_index or 0)
+
+
+def test_reproduction_check_compares_everything_but_the_new_p_value(inputs: LabInputs) -> None:
+    results = run_lab(inputs, CONFIG).results
+    committed = json.loads(json.dumps(_json_safe(results)))
+    committed["e2"].pop("bootstrap_p_two_sided")
+    assert reproduces_committed(results, committed) == []
+    committed["e4"]["router"]["coverage_pool"] += 1e-12
+    committed["e2"]["point_delta_usd"] += 1e-12
+    assert reproduces_committed(results, committed) == ["e2", "e4", "e2.point_delta_usd"]
 
 
 @pytest.fixture(scope="module")

@@ -17,6 +17,7 @@ from nexus.routing.knn import KnnConfig, KnnPredictor, Neighbours, neighbour_wei
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
+IntArray = NDArray[np.intp]
 ADOPTION_IMPROVEMENT = 0.10
 ESTIMATORS = ("C0", "C1", "C2", "C3")
 
@@ -30,20 +31,32 @@ def _smooth(
     return result
 
 
-def _leave_one_out_neighbours(
-    predictor: KnnPredictor, train_embeddings: NDArray[np.float32], k: int
+def leave_cluster_out_neighbours(
+    embeddings: NDArray[np.float32], clusters: IntArray, k: int, block_size: int = 512
 ) -> Neighbours:
-    """Neighbours of each train item among the other train items (self removed by index)."""
-    full = predictor.neighbours(train_embeddings, min(k + 1, predictor.size))
-    keep = full.index != np.arange(len(full.index))[:, None]
-    # Self appears at most once; rows where it was not retrieved drop their last neighbour.
-    missing = keep.all(axis=1)
-    keep[missing, -1] = False
-    width = full.index.shape[1] - 1
-    return Neighbours(
-        similarity=full.similarity[keep].reshape(-1, width),
-        index=full.index[keep].reshape(-1, width),
-    )
+    """Neighbours of each index item among items of *other* clusters (same total order as kNN).
+
+    Train items' own near-duplicates sit in their cluster, while dev/test items never have
+    same-cluster neighbours in train (splits are by cluster); excluding the whole cluster makes
+    train-side quantities comparable with dev/test ones.
+    """
+    e64 = np.ascontiguousarray(embeddings, dtype=np.float64)
+    n = len(e64)
+    k = min(k, n - int(np.max(np.bincount(np.unique(clusters, return_inverse=True)[1]))))
+    if k < 1:
+        msg = "no item has a neighbour outside its own cluster"
+        raise ValueError(msg)
+    similarity = np.empty((n, k))
+    index = np.empty((n, k), dtype=np.intp)
+    positions = np.arange(n)
+    for start in range(0, n, block_size):
+        block = e64[start : start + block_size] @ e64.T
+        rows = slice(start, start + len(block))
+        block[clusters[rows][:, None] == clusters[None, :]] = -np.inf
+        order = np.lexsort((np.broadcast_to(positions, block.shape), -block), axis=1)[:, :k]
+        index[rows] = order
+        similarity[rows] = np.take_along_axis(block, order, axis=1)
+    return Neighbours(similarity=similarity, index=index)
 
 
 class CostEstimators:
@@ -55,6 +68,7 @@ class CostEstimators:
         train_embeddings: NDArray[np.float32],
         train_costs: FloatArray,
         config: KnnConfig,
+        train_clusters: IntArray,
     ) -> None:
         if np.any(train_costs <= 0):
             msg = "train costs must be positive (impute invalid cells first)"
@@ -64,8 +78,9 @@ class CostEstimators:
         self._log_costs = np.log(train_costs)
         self._config = config
         # C2 variance correction: per-model residual variance of log cost around the
-        # leave-one-out smoothed kNN log-cost prediction on train.
-        loo = _leave_one_out_neighbours(predictor, train_embeddings, config.k)
+        # leave-cluster-out smoothed kNN log-cost prediction on train (matches the dev setting,
+        # where no neighbour shares the query's cluster).
+        loo = leave_cluster_out_neighbours(train_embeddings, train_clusters, config.k)
         loo_config = KnnConfig(
             min(config.k, loo.index.shape[1]), config.temperature, config.prior_strength
         )
@@ -178,8 +193,8 @@ def cost_diagnosis(
             "mean_usd": float(c.mean()),
             "coefficient_of_variation": float(c.std() / c.mean()),
             "skewness": float(stats.skew(c)) if np.ptp(c) > 0 else 0.0,
-            "r2_prompt_tokens": _r_squared(prompt_tokens[cells, j], c),
-            "r2_completion_tokens": _r_squared(completion_tokens[cells, j], c),
+            "univariate_r2_prompt_tokens": _r_squared(prompt_tokens[cells, j], c),
+            "univariate_r2_completion_tokens": _r_squared(completion_tokens[cells, j], c),
         }
     return out
 

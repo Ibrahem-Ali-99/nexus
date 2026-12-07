@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import stats
 
+from nexus.evaluation.cost_study import leave_cluster_out_neighbours
 from nexus.evaluation.splits import Split
 from nexus.routing.calibration import cluster_totals, learn_then_test
 from nexus.routing.knn import KnnPredictor, neighbour_weights
@@ -31,6 +32,7 @@ SCARCITY_BRIER_DROP = 0.02
 AUC_FAILURE = 0.60
 CALIBRATION_BIAS = 0.05
 SHIFT_P = 0.01
+BOOTSTRAP_RESAMPLES = 2000
 
 
 def auc(scores: FloatArray, labels: NDArray[np.bool_]) -> float | None:
@@ -47,14 +49,34 @@ def _median_or_none(values: list[float | None]) -> float | None:
     return float(np.median(present)) if present else None
 
 
-def _mean_difference_ci(a: FloatArray, b: FloatArray) -> dict[str, float]:
-    """Welch normal-approximation 95 % CI of mean(b) - mean(a)."""
-    difference = float(b.mean() - a.mean())
-    se = float(np.sqrt(a.var(ddof=1) / a.size + b.var(ddof=1) / b.size))
+def _cluster_bootstrap_difference(
+    a: FloatArray,
+    a_clusters: IntArray,
+    b: FloatArray,
+    b_clusters: IntArray,
+    *,
+    rng: np.random.Generator,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+) -> dict[str, float | str]:
+    """Percentile 95 % CI of mean(b) - mean(a), resampling clusters within each sample."""
+
+    def totals(values: FloatArray, clusters: IntArray) -> tuple[FloatArray, FloatArray]:
+        _, inverse = np.unique(clusters, return_inverse=True)
+        return np.bincount(inverse, weights=values), np.bincount(inverse).astype(np.float64)
+
+    a_sum, a_n = totals(a, a_clusters)
+    b_sum, b_n = totals(b, b_clusters)
+    draws = np.empty(resamples)
+    for r in range(resamples):
+        ia = rng.integers(0, len(a_sum), len(a_sum))
+        ib = rng.integers(0, len(b_sum), len(b_sum))
+        draws[r] = b_sum[ib].sum() / b_n[ib].sum() - a_sum[ia].sum() / a_n[ia].sum()
+    low, high = np.quantile(draws, [0.025, 0.975])
     return {
-        "difference": difference,
-        "ci95_low": difference - 1.96 * se,
-        "ci95_high": difference + 1.96 * se,
+        "difference": float(b.mean() - a.mean()),
+        "ci95_low": float(low),
+        "ci95_high": float(high),
+        "method": "cluster bootstrap, percentile",
     }
 
 
@@ -132,6 +154,8 @@ def diagnose_source(  # noqa: PLR0915 (one diagnostic report)
         for j, model in enumerate(models):
             per_model[model] = {
                 "auc_target": auc(q[mask, j], observed[mask, j] >= 0.5),
+                "positives_target": int((observed[mask, j] >= 0.5).sum()),
+                "negatives_target": int((observed[mask, j] < 0.5).sum()),
                 "auc_other": auc(q[~mask, j], observed[~mask, j] >= 0.5),
                 "bias_target": float(q[mask, j].mean() - observed[mask, j].mean()),
             }
@@ -172,25 +196,36 @@ def diagnose_source(  # noqa: PLR0915 (one diagnostic report)
     }
 
     # 4. distribution shift -------------------------------------------------------------------
-    target_train = train[sources[train] == source]
-    train_nearest = _leave_one_out_nearest(predictor, emb[target_train])
+    is_target_train = sources[train] == source
+    target_train = train[is_target_train]
+    train_clusters = assignment.clusters[train]
+    # Leave-cluster-out: dev/test items never have same-cluster neighbours in train.
+    train_nearest = leave_cluster_out_neighbours(emb[train], train_clusters, 1).similarity[
+        is_target_train, 0
+    ]
+    shift_rng = np.random.default_rng(config.seed)
     shift: dict[str, Any] = {}
-    indicated = False
-    for name, rows in (("dev", dev[target_dev]), ("test", test[target_test])):
+    for name, rows in (("dev", dev[target_dev]), ("test_informed", test[target_test])):
         nearest = predictor.neighbours(emb[rows], 1).similarity[:, 0]
         ks = stats.ks_2samp(train_nearest, nearest)
-        score_shift = _mean_difference_ci(
-            ds.scores[target_train, reference], ds.scores[rows, reference]
+        score_shift = _cluster_bootstrap_difference(
+            ds.scores[target_train, reference],
+            assignment.clusters[target_train],
+            ds.scores[rows, reference],
+            assignment.clusters[rows],
+            rng=shift_rng,
         )
-        excludes = score_shift["ci95_low"] > 0 or score_shift["ci95_high"] < 0
+        low, high = float(score_shift["ci95_low"]), float(score_shift["ci95_high"])
+        excludes = low > 0 or high < 0
         shift[name] = {
             "ks_statistic_nearest_train_similarity": float(ks.statistic),
             "ks_p": float(ks.pvalue),
+            "ks_note": "train similarities are leave-cluster-out; KS assumes iid items, so p is "
+            "approximate (items are clustered)",
             "reference_score_minus_train": score_shift,
+            "criterion_met": bool(ks.pvalue < SHIFT_P or excludes),
         }
-        indicated = indicated or ks.pvalue < SHIFT_P or excludes
-    shift["indicated"] = indicated
-    shift["note"] = "the test row is test-informed; the dev row decides"
+    shift["indicated"] = shift["dev"]["criterion_met"]  # the dev row decides (protocol §8)
 
     # Objective-induced trade-off: per-family loss against the pooled slack -----------------------
     slack = {}
@@ -216,15 +251,14 @@ def diagnose_source(  # noqa: PLR0915 (one diagnostic report)
         "prediction_failure": discrimination,
         "calibration": calibration,
         "distribution_shift": shift,
-        "objective_trade_off": {"router_policy": fit.router.labels[policy], "per_family": slack},
+        "objective_trade_off": {
+            "router_policy": fit.router.labels[policy],
+            "definition": "loss_share_of_pooled_slack = sum over the family's items of "
+            "(q_ref - q_router) divided by the permitted pooled loss (1 - alpha) * sum q_ref; "
+            "shares sum to 1 - surplus / permitted and can be negative or exceed 1",
+            "per_family": slack,
+        },
     }
-
-
-def _leave_one_out_nearest(predictor: KnnPredictor, queries: NDArray[np.float32]) -> FloatArray:
-    """Similarity of each train query to its nearest *other* train item (drops the self match)."""
-    neighbours = predictor.neighbours(queries, 2)
-    nearest: FloatArray = neighbours.similarity[:, 1]
-    return nearest
 
 
 def _certified_router_policy(fit: LabFit, config: M2Config) -> int:
