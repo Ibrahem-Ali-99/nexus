@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -174,6 +175,10 @@ def test_artifacts_are_strict_json_and_complete(
     assert run["sealed_split"]["items"] == len(inputs.assignment.indices(Split.SEALED))
     results = json.loads((out / "results.json").read_text(encoding="utf-8"))
     assert results["e2"]["verdict"] == baseline_result["e2"]["verdict"]
+    for path in out.iterdir():  # LF on every platform, so recorded hashes match the bytes
+        assert b"\r\n" not in path.read_bytes()
+    splits_bytes = (out / "splits.csv").read_bytes()
+    assert hashlib.sha256(splits_bytes).hexdigest() == run["splits_csv_sha256"]
     with pytest.raises(FileExistsError):
         write_artifacts(out, config=CONFIG, inputs=inputs, result=lab, provenance={})
 

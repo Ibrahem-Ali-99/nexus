@@ -585,7 +585,9 @@ def _json_safe(value: object) -> object:
 
 def _write_json(path: Path, payload: object) -> None:
     path.write_text(
-        json.dumps(_json_safe(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        json.dumps(_json_safe(payload), indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
 
 
@@ -594,7 +596,7 @@ def _write_rows(path: Path, rows: list[dict[str, Any]]) -> None:
         msg = f"refusing to write empty table {path.name}"
         raise ValueError(msg)
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -632,7 +634,7 @@ def write_artifacts(
     out_dir.mkdir(parents=True, exist_ok=False)
     _write_json(out_dir / "run.json", run)
     _write_json(out_dir / "results.json", result.results)
-    (out_dir / "splits.csv").write_text(splits_csv.getvalue(), encoding="utf-8")
+    (out_dir / "splits.csv").write_text(splits_csv.getvalue(), encoding="utf-8", newline="\n")
     _write_rows(out_dir / "hyperparameters_dev.csv", result.hyperparameter_table)
     _write_rows(out_dir / "per_item_test.csv", result.per_item_test)
 
