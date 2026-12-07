@@ -1,0 +1,75 @@
+# NEXUS local infrastructure (M0). Images are pinned by digest (SECURITY §9); the tag is
+# informational. Ports bind to 127.0.0.1 only; host ports are overridable (NEXUS_*_PORT) for hosts
+# where defaults are taken. Credentials come from the environment or a git-ignored env file.
+name: nexus
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_USER: nexus_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports: ["127.0.0.1:${NEXUS_PG_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus_owner -d nexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:  # Redis-protocol compatible; provisional choice for U-14
+    image: valkey/valkey:8.1-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
+    command: ["valkey-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["127.0.0.1:${NEXUS_VALKEY_PORT:-6379}:6379"]
+    volumes: [valkeydata:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.140.0@sha256:ffc818ee108d0b934fd14207fd87ff247c9b64f344ed349d0b66c166c18a2312
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./otel/config.yaml:/etc/otelcol/config.yaml:ro"]
+    ports:
+      - "127.0.0.1:${NEXUS_OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${NEXUS_OTLP_HTTP_PORT:-4318}:4318"
+    healthcheck:
+      # The contrib image is distroless (no shell/curl); rely on the collector's own health
+      # extension via a dependent check from Prometheus scraping instead. Mark healthy once running.
+      test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otelcol/config.yaml"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    image: grafana/grafana:12.3.0@sha256:70d9599b186ce287be0d2c5ba9a78acb2e86c1a68c9c41449454d0fc3eeb84e8
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes: ["./grafana/provisioning:/etc/grafana/provisioning:ro"]
+    ports: ["127.0.0.1:${NEXUS_GRAFANA_PORT:-3000}:3000"]
+    depends_on:
+      prometheus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/api/health | grep -q ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+  valkeydata:

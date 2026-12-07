@@ -1,0 +1,92 @@
+[project]
+name = "nexus"
+version = "0.1.0"
+description = "Self-hostable LLM gateway with a constraint-aware, evaluation-driven model router"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "UNLICENSED (licence decision pending, see docs/DECISIONS.md U-06)" }
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "hypothesis",
+    "import-linter",
+    "pip-audit",
+    "pre-commit>=4.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexus"]
+
+[tool.uv]
+# Dependency cool-down (ADR-014): never resolve releases published in the last 7 days.
+# Bump this date deliberately when updating dependencies.
+exclude-newer = "2026-11-30T00:00:00Z"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF", "PT", "C4", "PL", "TID", "ANN"]
+ignore = [
+    "PLR0913",  # explicit keyword arguments are clearer than parameter objects here
+    "PLR2004",  # magic values are acceptable in tests and statistics constants
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "ANN", "PLR2004"]
+"scripts/**" = ["S603", "S607", "T201"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["nexus"]
+warn_unreachable = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "slow: tests that take more than a few seconds",
+    "data: tests that need downloaded datasets under data/raw (skipped when absent)",
+]
+
+[tool.coverage.run]
+source = ["nexus"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.importlinter]
+root_package = "nexus"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "routing is I/O-free and independent of evaluation, embedding and configuration (ARCHITECTURE section 3)"
+type = "forbidden"
+source_modules = ["nexus.routing"]
+forbidden_modules = ["nexus.evaluation", "nexus.embedding", "nexus.config", "pydantic_settings"]
+
+[[tool.importlinter.contracts]]
+name = "evaluation may use routing, never the reverse"
+type = "layers"
+layers = ["nexus.evaluation", "nexus.routing"]

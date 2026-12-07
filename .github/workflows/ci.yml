@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Quality gate (format, lint, types, import contracts, tests, audit)
+        run: uv run python scripts/check.py
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+      - name: Secret scan (gitleaks via pre-commit, full history)
+        run: uv run --only-group dev pre-commit run gitleaks --all-files
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Image digest pinning
+        run: |
+          if grep -E '^\s*image:' deploy/compose/docker-compose.yml | grep -v '@sha256:'; then
+            echo "Every image must be pinned by digest"; exit 1; fi
+      - name: Stack starts healthy
+        env:
+          POSTGRES_PASSWORD: ci-only-not-secret
+          GRAFANA_ADMIN_PASSWORD: ci-only-not-secret
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml up -d --wait --wait-timeout 300
+          docker compose -f deploy/compose/docker-compose.yml exec -T postgres \
+            psql -U nexus_owner -d nexus -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          docker compose -f deploy/compose/docker-compose.yml down -v
