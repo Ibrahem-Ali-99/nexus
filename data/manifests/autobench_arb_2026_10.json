@@ -1,0 +1,30 @@
+{
+  "dataset": "AutoBench Router Benchmark (ARB) 2026-10",
+  "source": "https://huggingface.co/datasets/AutoBench/router-benchmark-2026-10",
+  "repo_commit": "fd62968b8c7ef21206098c19ac4f8d3db867c044",
+  "base_url": "https://huggingface.co/datasets/AutoBench/router-benchmark-2026-10/resolve/fd62968b8c7ef21206098c19ac4f8d3db867c044",
+  "licence": {
+    "dataset": "CC-BY-4.0 (dataset card: 'CC-BY-4.0 on the questions, scores, costs, and our tables'). Model answers are reproduced upstream for audit; NEXUS does not download or use answers.csv.",
+    "attribution": "Autobench. Do LLM Routers Pay for Themselves? White paper. 2026. https://huggingface.co/datasets/AutoBench/router-benchmark-2026-10",
+    "nexus_redistribution": "NEXUS commits no prompt text or answers; only item ids, split assignments, per-item outcomes of chosen policies and aggregates (attributed, CC-BY-4.0 permits this).",
+    "checked": "2026-12-07"
+  },
+  "independence": "Different prompts (252 newly written long open-ended questions; no public benchmark named as source), different models (20 models of 2026 via OpenRouter), billed costs and LLM-judge scoring, unlike LLMRouterBench (2025 models, public benchmarks, exact-match scoring). Cross-dataset near-duplicates are additionally removed by the pre-registered rule.",
+  "files_sha256": {
+    "README.md": "cac53bcb0b91d5d6cdd4d336427ded7718f251406d8f10836de6b1cc3ac59230",
+    "pool.json": "86c83dcbab072a912a1f61f79c76f32d394fad4e2ecccdbc0c80c2a5b40f67a8",
+    "frozen_params.json": "53b27f66d85f820637e9bb6215a80d9364b14707c3ff52b1632c1fe4221d76b7",
+    "questions.csv": "c09fff8818218333bb5773e5f96754b41a312c8aa733972cb68f6be024afccb2",
+    "matrix.csv": "56d7a5c0a586364c8a0c0d5d737d0a4fde2a311a806b93beee38300e668ba28c",
+    "holes.csv": "86ba1e523e213467450f01081a1328769aa4b42fc38c4940cef634d6cf09a866"
+  },
+  "publisher_sha256sums_match": {
+    "README.md": false,
+    "pool.json": true,
+    "frozen_params.json": true,
+    "questions.csv": true,
+    "matrix.csv": true,
+    "holes.csv": true
+  },
+  "notes": "README.md was edited upstream after SHA256SUMS was written; its hash here is of the pinned commit's README."
+}
