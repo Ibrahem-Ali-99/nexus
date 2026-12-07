@@ -63,3 +63,17 @@ def expected_calibration_error(
         if mask.any():
             error += mask.mean() * abs(flat_p[mask].mean() - flat_o[mask].mean())
     return float(error)
+
+
+def bootstrap_p_value(samples: FloatArray) -> float:
+    """Two-sided percentile-bootstrap p-value for H0: statistic = 0 (M2b protocol §3).
+
+    ``p = min(1, 2 * min((#{x <= 0} + 1) / (B + 1), (#{x >= 0} + 1) / (B + 1)))``.
+    """
+    if samples.size == 0 or not np.all(np.isfinite(samples)):
+        msg = "bootstrap samples must be non-empty and finite"
+        raise ValueError(msg)
+    total = samples.size + 1
+    below = (int(np.sum(samples <= 0)) + 1) / total
+    above = (int(np.sum(samples >= 0)) + 1) / total
+    return min(1.0, 2.0 * min(below, above))

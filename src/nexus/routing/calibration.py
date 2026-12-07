@@ -31,18 +31,34 @@ class ClusterTotals:
         return self.sums.sum(axis=1) / self.counts.sum()
 
 
-def cluster_totals(values: FloatArray, clusters: IntArray) -> tuple[ClusterTotals, IntArray]:
-    """Aggregate ``values`` (policies, items) by ``clusters``; returns totals and cluster labels."""
+def cluster_totals(
+    values: FloatArray, clusters: IntArray, mask: NDArray[np.bool_] | None = None
+) -> tuple[ClusterTotals, IntArray]:
+    """Aggregate ``values`` (policies, items) by ``clusters``; returns totals and cluster labels.
+
+    With ``mask``, only masked items contribute to sums and counts, while the columns still
+    cover every cluster in ``clusters`` (a subset statistic aligned with the pooled one).
+    """
     labels, inverse = np.unique(clusters, return_inverse=True)
+    if mask is not None:
+        if mask.shape != clusters.shape:
+            msg = "mask must have one entry per item"
+            raise ValueError(msg)
+        values = values * mask[None, :]
     sums = np.zeros((values.shape[0], len(labels)))
     np.add.at(sums.T, inverse, values.T)
-    counts = np.bincount(inverse, minlength=len(labels)).astype(np.float64)
+    weights = None if mask is None else mask.astype(np.float64)
+    counts = np.bincount(inverse, weights=weights, minlength=len(labels)).astype(np.float64)
     return ClusterTotals(sums=sums, counts=counts), labels.astype(np.intp)
 
 
 def lower_confidence_bounds(totals: ClusterTotals, delta: float) -> FloatArray:
-    """One-sided (1 - delta) cluster-robust t lower bound of each policy's per-item mean."""
-    n_clusters = totals.counts.size
+    """One-sided (1 - delta) cluster-robust t lower bound of each policy's per-item mean.
+
+    Only clusters with at least one item count towards G, so a statistic restricted to a subset
+    of items (a task family) can share the column layout of the pooled totals.
+    """
+    n_clusters = int(np.count_nonzero(totals.counts))
     if n_clusters < 2:
         return np.full(totals.sums.shape[0], -np.inf)
     n_items = totals.counts.sum()
@@ -64,10 +80,23 @@ class LttResult:
 
 def learn_then_test(totals: ClusterTotals, delta: float) -> LttResult:
     """Fixed-sequence testing over policies ordered from most to least conservative."""
+    return learn_then_test_all([totals], delta)
+
+
+def learn_then_test_all(statistics: list[ClusterTotals], delta: float) -> LttResult:
+    """Fixed-sequence intersection-union test: a policy passes iff every statistic's bound >= 0.
+
+    Each statistic (e.g. the pooled constraint and one per-family floor) is tested at level
+    delta; requiring all of them is an intersection-union test, valid at level delta without a
+    multiplicity correction. ``lower_bounds`` reports the minimum bound over the statistics.
+    """
     if not 0.0 < delta < 1.0:
         msg = "delta must lie in (0, 1)"
         raise ValueError(msg)
-    bounds = lower_confidence_bounds(totals, delta)
+    if not statistics:
+        msg = "at least one statistic is required"
+        raise ValueError(msg)
+    bounds = np.min(np.stack([lower_confidence_bounds(t, delta) for t in statistics]), axis=0)
     failed = np.flatnonzero(bounds < 0)
     stop = int(failed[0]) if failed.size else len(bounds)
     tested = np.full_like(bounds, np.nan)

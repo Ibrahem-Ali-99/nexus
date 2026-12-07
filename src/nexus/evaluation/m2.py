@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from importlib import metadata
@@ -48,13 +49,14 @@ from nexus.evaluation.data import (
 )
 from nexus.evaluation.splits import Split, SplitAssignment, assign_splits, cluster_items
 from nexus.evaluation.stats import (
+    bootstrap_p_value,
     clopper_pearson,
     expected_calibration_error,
     percentile_interval,
     stratified_cluster_resample,
 )
 from nexus.routing.calibration import ClusterTotals, cluster_totals, learn_then_test
-from nexus.routing.knn import KnnConfig, KnnPrediction, KnnPredictor
+from nexus.routing.knn import KnnConfig, KnnPrediction, KnnPredictor, Neighbours
 from nexus.routing.policy import select_models
 
 FloatArray = NDArray[np.float64]
@@ -210,36 +212,81 @@ class LabResult:
     results: dict[str, Any]
     hyperparameter_table: list[dict[str, float]]
     per_item_test: list[dict[str, Any]] = field(default_factory=list)
+    bootstrap_deltas: FloatArray | None = None  # E2 hull - router, one per resample
 
 
-def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 (one pipeline)
-    """Run E2 and E4 exactly as pre-registered. Deterministic given inputs and config."""
+CostEstimator = Callable[[KnnPredictor, Neighbours, KnnConfig], FloatArray]
+
+
+@dataclass(frozen=True)
+class LabFit:
+    """Everything fitted on train/dev, and the policy families on the calib + test pool.
+
+    Positions ``calib_pos`` / ``test_pos`` index into ``pool`` (calib items first, then test).
+    """
+
+    knn_config: KnnConfig
+    hyperparameter_table: list[dict[str, float]]
+    predictor: KnnPredictor
+    reference: int
+    vertices: list[int]
+    frontier: list[int]
+    cheapest: int
+    cost_scale: float
+    pool: IntArray
+    calib_pos: IntArray
+    test_pos: IntArray
+    pool_neighbours: Neighbours
+    prediction: KnnPrediction
+    predicted_cost: FloatArray
+    router: PolicyFamily
+    chosen: IntArray
+    families: dict[str, PolicyFamily]
+    reference_scores: FloatArray
+    pool_clusters: IntArray
+    pool_sources: tuple[str, ...]
+
+
+def fit_lab(
+    inputs: LabInputs,
+    config: M2Config,
+    *,
+    knn_config: KnnConfig | None = None,
+    cost_estimator: CostEstimator | None = None,
+) -> LabFit:
+    """Fit on train, select on dev, build router/hull/best-single families on calib + test.
+
+    ``knn_config`` skips dev selection (sensitivity analysis); ``cost_estimator`` replaces the
+    smoothed-mean cost prediction (cost study). Defaults reproduce the M2 primary analysis.
+    """
     ds, emb, assignment = inputs.dataset, inputs.embeddings, inputs.assignment
     train, dev = assignment.indices(Split.TRAIN), assignment.indices(Split.DEV)
     calib, test = assignment.indices(Split.CALIB), assignment.indices(Split.TEST)
-    pool = np.concatenate([calib, test])  # positions below index into pool
-    calib_pos = np.arange(len(calib), dtype=np.intp)
-    test_pos = np.arange(len(calib), len(pool), dtype=np.intp)
+    pool = np.concatenate([calib, test])
     models = ds.models
 
-    # --- fitting on train, selection on dev -----------------------------------------------
     predictor = KnnPredictor(emb[train], ds.scores[train], ds.costs[train])
-    knn_config, hp_table = _select_hyperparameters(predictor, emb[dev], ds.scores[dev], config)
+    hp_table: list[dict[str, float]] = []
+    if knn_config is None:
+        knn_config, hp_table = _select_hyperparameters(predictor, emb[dev], ds.scores[dev], config)
     dev_q, dev_c = ds.scores[dev].mean(axis=0), ds.costs[dev].mean(axis=0)
     vertices = upper_hull_vertices(dev_c, dev_q)
     reference = vertices[0]
-    cheapest = int(np.argmin(dev_c))
     cost_scale = float(ds.costs[train, reference].mean())
 
-    # --- families on the calib + test pool ------------------------------------------------
     pool_neighbours = predictor.neighbours(emb[pool], knn_config.k)
-    prediction: KnnPrediction = predictor.predict(pool_neighbours, knn_config)
+    prediction = predictor.predict(pool_neighbours, knn_config)
+    predicted_cost = (
+        prediction.cost
+        if cost_estimator is None
+        else cost_estimator(predictor, pool_neighbours, knn_config)
+    )
     pool_scores, pool_costs = ds.scores[pool], ds.costs[pool]
     router, chosen = router_family(
         config.mu_grid(),
         reference=reference,
         predicted_quality=prediction.quality,
-        normalised_predicted_cost=prediction.cost / cost_scale,
+        normalised_predicted_cost=predicted_cost / cost_scale,
         scores=pool_scores,
         costs=pool_costs,
     )
@@ -251,9 +298,53 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
             "best_single", frontier, models, pool_scores, pool_costs
         ),
     }
-    reference_scores = pool_scores[:, reference]
-    pool_clusters = assignment.clusters[pool]
-    pool_sources = tuple(ds.sources[i] for i in pool.tolist())
+    return LabFit(
+        knn_config=knn_config,
+        hyperparameter_table=hp_table,
+        predictor=predictor,
+        reference=reference,
+        vertices=vertices,
+        frontier=frontier,
+        cheapest=int(np.argmin(dev_c)),
+        cost_scale=cost_scale,
+        pool=pool,
+        calib_pos=np.arange(len(calib), dtype=np.intp),
+        test_pos=np.arange(len(calib), len(pool), dtype=np.intp),
+        pool_neighbours=pool_neighbours,
+        prediction=prediction,
+        predicted_cost=predicted_cost,
+        router=router,
+        chosen=chosen,
+        families=families,
+        reference_scores=pool_scores[:, reference],
+        pool_clusters=assignment.clusters[pool],
+        pool_sources=tuple(ds.sources[i] for i in pool.tolist()),
+    )
+
+
+def cluster_strata_for(fit: LabFit, positions: IntArray) -> tuple[IntArray, list[str]]:
+    """Cluster labels (ClusterTotals column order) of ``positions`` and each one's stratum."""
+    _, labels = cluster_totals(np.zeros((1, len(positions))), fit.pool_clusters[positions])
+    return labels, _cluster_strata(labels, fit.pool_clusters, fit.pool_sources, positions)
+
+
+def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 (one pipeline)
+    """Run E2 and E4 exactly as pre-registered. Deterministic given inputs and config."""
+    ds, assignment = inputs.dataset, inputs.assignment
+    fit = fit_lab(inputs, config)
+    models = ds.models
+    knn_config, hp_table = fit.knn_config, fit.hyperparameter_table
+    vertices, frontier, reference = fit.vertices, fit.frontier, fit.reference
+    cheapest, cost_scale, pool = fit.cheapest, fit.cost_scale, fit.pool
+    calib_pos, test_pos = fit.calib_pos, fit.test_pos
+    pool_neighbours, prediction = fit.pool_neighbours, fit.prediction
+    router, chosen, families = fit.router, fit.chosen, fit.families
+    reference_scores, pool_clusters, pool_sources = (
+        fit.reference_scores,
+        fit.pool_clusters,
+        fit.pool_sources,
+    )
+    pool_scores, pool_costs = ds.scores[pool], ds.costs[pool]
     totals = {
         name: _family_totals(
             f,
@@ -265,12 +356,11 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
         )
         for name, f in families.items()
     }
-    _, calib_labels = cluster_totals(np.zeros((1, len(calib_pos))), pool_clusters[calib_pos])
-    reference_cost_totals, test_labels = cluster_totals(
+    _, calib_strata = cluster_strata_for(fit, calib_pos)
+    reference_cost_totals, _ = cluster_totals(
         pool_costs[test_pos, reference][None, :], pool_clusters[test_pos]
     )
-    calib_strata = _cluster_strata(calib_labels, pool_clusters, pool_sources, calib_pos)
-    test_strata = _cluster_strata(test_labels, pool_clusters, pool_sources, test_pos)
+    _, test_strata = cluster_strata_for(fit, test_pos)
     all_calib = np.arange(len(calib_strata), dtype=np.intp)
     all_test = np.arange(len(test_strata), dtype=np.intp)
     reference_test_score = float(reference_scores[test_pos].mean())
@@ -415,6 +505,7 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
             "point_delta_relative_to_reference_cost": point_delta / reference_test_cost,
             "ci95_delta_relative_to_reference_cost": ci_relative,
             "bootstrap_resamples": config.bootstrap_resamples,
+            "bootstrap_p_two_sided": bootstrap_p_value(deltas),
             "bootstrap_uncertified_counts": dict(uncertified),
             "inference_note": "conditional on the fixed train/dev fit (index, hyperparameters, "
             "reference, hull vertices); percentile CI of a statistic with selection inside",
@@ -472,7 +563,12 @@ def run_lab(inputs: LabInputs, config: M2Config) -> LabResult:  # noqa: PLR0915 
         }
         for p in test_pos.tolist()
     ]
-    return LabResult(results=results, hyperparameter_table=hp_table, per_item_test=per_item)
+    return LabResult(
+        results=results,
+        hyperparameter_table=hp_table,
+        per_item_test=per_item,
+        bootstrap_deltas=deltas,
+    )
 
 
 def _mean_or_none(values: FloatArray) -> float | None:

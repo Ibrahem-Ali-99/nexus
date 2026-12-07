@@ -38,6 +38,18 @@ class KnnPrediction:
     effective_support: FloatArray  # (queries,), n_eff = (sum w)^2 / sum w^2
 
 
+def neighbour_weights(neighbours: Neighbours, config: KnnConfig) -> tuple[FloatArray, FloatArray]:
+    """Normalised weights ``exp(cos / T)`` over the first ``k`` neighbours, and n_eff per query."""
+    similarity = neighbours.similarity[:, : config.k]
+    # Subtracting the row maximum leaves normalised weights and n_eff unchanged.
+    logits = (similarity - similarity[:, :1]) / config.temperature
+    weights = np.exp(logits)
+    weight_sum = weights.sum(axis=1)
+    effective_support: FloatArray = weight_sum**2 / (weights**2).sum(axis=1)
+    normalised: FloatArray = weights / weight_sum[:, None]
+    return normalised, effective_support
+
+
 class KnnPredictor:
     """Similarity-weighted, prior-smoothed neighbour means.
 
@@ -95,14 +107,8 @@ class KnnPredictor:
         if config.k > neighbours.index.shape[1] and neighbours.index.shape[1] < self.size:
             msg = f"neighbours hold {neighbours.index.shape[1]} < k={config.k} entries"
             raise ValueError(msg)
-        similarity = neighbours.similarity[:, : config.k]
         index = neighbours.index[:, : config.k]
-        # Subtracting the row maximum leaves normalised weights and n_eff unchanged.
-        logits = (similarity - similarity[:, :1]) / config.temperature
-        weights = np.exp(logits)
-        weight_sum = weights.sum(axis=1)
-        effective_support = weight_sum**2 / (weights**2).sum(axis=1)
-        normalised = weights / weight_sum[:, None]
+        normalised, effective_support = neighbour_weights(neighbours, config)
         beta = config.prior_strength
 
         def smoothed(values: FloatArray, prior: FloatArray) -> FloatArray:

@@ -134,3 +134,51 @@ def router_family(
         "router", labels, scores[rows[None, :], chosen], costs[rows[None, :], chosen]
     )
     return family, chosen
+
+
+def rule_family(
+    targets: FloatArray,
+    *,
+    reference: int,
+    item_families: tuple[str, ...],
+    dev_family_scores: dict[str, FloatArray],
+    dev_family_costs: dict[str, FloatArray],
+    models: tuple[str, ...],
+    scores: FloatArray,
+    costs: FloatArray,
+) -> tuple[PolicyFamily, IntArray]:
+    """Static task-family -> model maps: [reference, rule_a for a in targets] (M2b §5).
+
+    ``rule_a`` sends a family to its cheapest model (dev family mean cost) whose dev family mean
+    score is at least ``a`` times the reference's; families absent from dev use the reference.
+    Ties in cost go to the lower model index. Returns the family and the chosen model per item.
+    """
+    if np.any(np.diff(targets) >= 0):
+        msg = "targets must be strictly decreasing (most to least conservative)"
+        raise ValueError(msg)
+    if len(item_families) != scores.shape[0]:
+        msg = "one family label per item is required"
+        raise ValueError(msg)
+    rows = np.arange(scores.shape[0])
+    labels = ["reference"]
+    choices = [np.full(scores.shape[0], reference, dtype=np.intp)]
+    item_family_array = np.array(item_families)
+    for target in targets:
+        chosen = np.full(scores.shape[0], reference, dtype=np.intp)
+        for task in sorted(set(item_families)):
+            if task not in dev_family_scores:
+                continue
+            family_scores, family_costs = dev_family_scores[task], dev_family_costs[task]
+            eligible = np.flatnonzero(family_scores >= target * family_scores[reference])
+            best = min(eligible.tolist(), key=lambda m: (family_costs[m], m))
+            chosen[item_family_array == task] = best
+        labels.append(f"a={target:.2f}")
+        choices.append(chosen)
+    chosen_all = np.stack(choices)
+    family = PolicyFamily(
+        "rule",
+        tuple(labels),
+        scores[rows[None, :], chosen_all],
+        costs[rows[None, :], chosen_all],
+    )
+    return family, chosen_all

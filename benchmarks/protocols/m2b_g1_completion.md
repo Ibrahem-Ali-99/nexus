@@ -186,4 +186,46 @@ calib data by the same code. Only §3 decides G1; every other comparison here is
 
 ## Deviations
 
-_None yet._
+All recorded 2026-12-07, before the committed M2b run.
+
+1. **Outcome seen before the independent review (process deviation; disclosed).** To smoke-test
+   the new code on real data, I ran `python -m nexus.evaluation.m2b --allow-dirty` once on a
+   dirty tree. The output went to `benchmarks/scratch/` and is not a result. That run printed
+   the suite-2 primary outcome (G1 verdict FAIL; suite-2 Δ point below 0). It happened **before**
+   the independent statistical and implementation reviews that this protocol planned to run
+   before any execution. Consequences:
+   - Every code change after that smoke run is listed in this section with its reason.
+   - No change touches the G1 rule, the constraint, the baselines, the splits or the
+     hyperparameter grids.
+   - The committed run is the clean-tree run.
+2. **Implementation clarifications** (specification gaps, fixed before the smoke run, not
+   outcome-driven):
+   - AutoBench judge means such as `5.000000000000001` exceed the 1–5 scale by float
+     round-off. Scores within 1e-9 of the scale are clipped; anything further outside raises.
+   - Suite-2 cells with a score but no token counts would be flagged cost-invalid. The pinned
+     data has none.
+   - Rule router: "cheapest" means the lowest **dev family mean cost**. Ties go to the lower
+     model index.
+   - C2's "per-model log-variance correction" is `exp(m + σ²_m / 2)`. Here `m` is the smoothed
+     kNN mean of log cost, and `σ²_m` is the per-model variance of the leave-one-out residuals
+     of that estimator on train.
+   - C3 is the similarity-weighted neighbour median, without prior smoothing.
+   - HLE learning curve: dev Brier is averaged over 10 nested random subsamples of train
+     (seeded). "q̂ overestimates the cheap models chosen by the router" uses the same 0.05
+     threshold as the median |bias|, measured on the models the certified μ* chooses for HLE
+     dev items.
+   - HLE leave-one-out nearest-train similarity drops the item's own match.
+   - Score-shift CIs are Welch normal-approximation intervals.
+3. **Fixes after the smoke run** (found by the unit tests; neither changes a primary input):
+   - The 10 % adoption rule is evaluated as `MAE ≤ 0.9 · MAE_C0`. An exact 10 % improvement
+     was lost to round-off before.
+   - The sensitivity analysis always evaluates the M2-selected configuration. Before, it was
+     evaluated only when it lay on the extended grid.
+   - "Sensitive" is judged against the M2-selected configuration's verdict. Before, it was
+     judged against the first configuration evaluated.
+4. **Consequences of suite-2 size, as pre-registered** (not changes):
+   - 203 of 252 questions are complete cases, and no cross-suite duplicate is found.
+   - Calib holds 32 items, so every family has fewer than 20 calib items, and the §4 merge
+     rule puts all five into one `small` group. On suite 2 the floor constraint therefore
+     reduces to a pooled floor of 0.90, which the pooled 0.95 constraint already implies. The
+     floor analysis on suite 2 is uninformative and is reported as such.
