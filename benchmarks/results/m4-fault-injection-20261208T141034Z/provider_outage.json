@@ -1,0 +1,23 @@
+{
+  "test": "provider_outage",
+  "git_sha": "4ba23935e22acc1dc43051d2b362815f32d9a8d9",
+  "dirty_tree": false,
+  "host": {
+    "system": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "cpus": 16,
+    "python": "3.12.13"
+  },
+  "measured": {
+    "requests": 200,
+    "succeeded": 200,
+    "success_ratio": 1.0,
+    "served_by": [
+      "t/echo"
+    ],
+    "attempts_to_dead_provider": 20,
+    "attempts_without_breaker_would_be": 400,
+    "concurrency": 16,
+    "streaming_share": 0.5
+  }
+}

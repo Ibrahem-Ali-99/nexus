@@ -15,7 +15,9 @@ fail-closed selection, replayable decision records retrievable via the admin API
 retry budget, constraint-preserving fallback chains, per-deployment circuit breakers and
 quota tracking, connect/TTFT/total timeouts, per-tenant and per-key rate and concurrency limits
 (Valkey, local fallback), and hard/soft monthly budgets with atomic per-attempt reservations,
-idempotent settlement and a lease sweeper (Postgres, ADR-022).
+idempotent settlement and a lease sweeper (Postgres, ADR-022). MEASURED fault injection
+([artefact](benchmarks/results/m4-fault-injection-20261208T141034Z/)): 200/200 requests served during a provider outage; a 60-request hard-budget
+race stayed within its limit with no reservation left over.
 Learned routing is not enabled in production.
 Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).

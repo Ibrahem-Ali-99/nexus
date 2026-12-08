@@ -181,8 +181,8 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   `python -m nexus.store.maintain` create partitions ahead and drop expired ones; it still has to
   be **scheduled** by the operator (cron/systemd/Kubernetes CronJob). There is no default
   partition; rows for a missing month stay spilled on disk until the partition exists.
-- **No rate, concurrency or budget limits** (M4). One tenant can occupy the shared upstream
-  connection pool; the pool wait is now bounded by the connect timeout (M1 hardening).
+- **Rate, concurrency and budget limits.** *Resolved in M4* for tenants and keys; per-deployment
+  limits are not implemented, so tenants together can still saturate one upstream.
 - **SSRF residuals.** *Narrowed in M1 hardening:* IPv4 embedded in IPv6 (mapped, compatible,
   NAT64 `64:ff9b::/96`, 6to4, Teredo) is unwrapped and checked, and public egress accepts only
   global unicast IPv6 (`2000::/3`). Remaining: `allow_private_network` is per deployment, not
@@ -277,4 +277,10 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   Redis pub/sub cache invalidation are not part of this change; budgets are per tenant only (no
   per-key or per-project budgets); a provider that ignores `max_tokens` can make the actual
   cost exceed the reservation (the excess is recorded as spend, so the next reservation sees
-  it — overspend is bounded by one request's excess per concurrent request).
+  it — overspend is bounded by one request's excess per concurrent request). While Valkey is
+  down, limit ÷ replicas is rounded up, so a small limit can over-admit by up to one per replica.
+  The 60 s "unbudgeted" cache may serve a tenant whose budget was created within the last minute
+  during a Postgres outage. The application role may UPDATE any column of its own tenant's
+  `budget` row (RLS-scoped; the admin API is the intended writer). `rate_limit.api_key_id` has no
+  composite foreign key to `(tenant_id, id)` of `api_key`; the admin API checks the key belongs
+  to the tenant.

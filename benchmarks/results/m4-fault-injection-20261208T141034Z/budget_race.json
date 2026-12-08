@@ -1,0 +1,20 @@
+{
+  "test": "budget_race",
+  "git_sha": "4ba23935e22acc1dc43051d2b362815f32d9a8d9",
+  "dirty_tree": false,
+  "host": {
+    "system": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "cpus": 16,
+    "python": "3.12.13"
+  },
+  "measured": {
+    "requests": 60,
+    "admitted": 4,
+    "budget_exceeded": 56,
+    "limit_usd": "0.000500000",
+    "spent_usd": "0.000104000",
+    "reserved_usd_after": "0E-9",
+    "sum_request_log_cost_usd": "0.000104000"
+  }
+}

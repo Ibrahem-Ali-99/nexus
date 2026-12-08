@@ -101,6 +101,9 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 
 **Acceptance:** acceptance criteria 3 and 4 of REQUIREMENTS §4 met with MEASURED results.
 
+- **M4 outcome (2026-12-08):** retries, fallback chains, breakers, quota tracking, timeouts, tenant/key rate and concurrency limits (Valkey, ADR-022 resolves U-14) and hard/soft budgets with atomic per-attempt reservations, idempotent settlement and a lease sweeper are implemented. Gate: 465 tests pass with integration and isolation suites mandatory (Postgres + PgBouncer + Valkey). MEASURED on one Windows 11 / 16-CPU host, mock providers, [run artefact](../benchmarks/results/m4-fault-injection-20261208T141034Z/) at a clean tree: provider outage — 200/200 requests succeeded (16 concurrent, half streaming) with one of two deployments dead; the breaker limited attempts to the dead deployment to 20 (400 without it). Hard-budget race — 60 concurrent requests against a USD 0.0005 limit: 4 admitted, 56 refused with `budget_exceeded`, spend USD 0.000104 ≤ limit, 0 left reserved, ledger spend equal to the request-log sum. Integration suites also cover two-replica budget races, duplicate settlement, settle-vs-sweep, crash recovery, Valkey outage and state loss, lease expiry, and cross-tenant isolation.
+- **Deferred (documented in ADR-022 / SECURITY §12):** per-deployment concurrency/TPM limits (part of AC-2), Anthropic adapter (PV-3), Redis-shared breaker state and pub/sub invalidation, per-key/project budgets, reservation-table retention, and a re-run of the M1 overhead benchmark with the added Postgres reservation on the hot path (overhead after M4 is **not measured**).
+
 ### M5 — Online learned routing (only if G2 passed)
 - Local ONNX embedding in a bounded worker pool; latency + memory benchmark (E8) → resolves U-02.
 - Shared mmapped global index + tenant indices; server-built, signed, data-only policy artefacts (ADR-018); pub/sub activation; lazy rollback.
