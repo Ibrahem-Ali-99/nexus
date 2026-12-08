@@ -278,7 +278,8 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   per-key or per-project budgets); a provider that ignores `max_tokens` can make the actual
   cost exceed the reservation (the excess is recorded as spend, so the next reservation sees
   it — overspend is bounded by one request's excess per concurrent request). While Valkey is
-  down, limit ÷ replicas is rounded up, so a small limit can over-admit by up to one per replica.
+  down, each replica allows limit ÷ replicas rounded down but at least 1, so a limit smaller than the
+  replica count over-admits (up to one per replica).
   The 60 s "unbudgeted" cache may serve a tenant whose budget was created within the last minute
   during a Postgres outage. The application role may UPDATE any column of its own tenant's
   `budget` row (RLS-scoped; the admin API is the intended writer). `rate_limit.api_key_id` has no
