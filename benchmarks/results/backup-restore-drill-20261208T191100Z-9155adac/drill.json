@@ -1,0 +1,67 @@
+{
+  "checks": {
+    "audit_chain_verifies": true,
+    "audit_head_equal": true,
+    "migrations_equal": true,
+    "policies_equal": true,
+    "rls_equal": true,
+    "rls_forced_everywhere": true,
+    "row_counts_equal": true
+  },
+  "container": "nexus-m1-postgres-1",
+  "dirty_tree": false,
+  "dump": {
+    "bytes": 19691497,
+    "sha256": "29dd57c5e61c257f3af393836e8dd26586851e9dfc4deb4f94a43b136031e90a"
+  },
+  "finished_at": "2026-12-08T19:11:09.839026+00:00",
+  "git_sha": "9155adaccca2e59c2e0f6db5b0178abed704ec92",
+  "host": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.13"
+  },
+  "kind": "backup-restore-drill",
+  "method": "pg_dump -Fc / pg_restore into a scratch database (same cluster)",
+  "passed": true,
+  "postgres_version": "17.12 (Debian 17.12-1.pgdg12+1)",
+  "row_counts": {
+    "admin_credential": 0,
+    "api_key": 29,
+    "audit_anchor": 1,
+    "audit_log": 1142,
+    "budget": 0,
+    "budget_reservation": 0,
+    "control_epoch": 1,
+    "model_deployment": 7,
+    "price": 5,
+    "project": 41,
+    "rate_limit": 0,
+    "request_log": 221913,
+    "route": 0,
+    "route_active": 0,
+    "routing_decision": 221912,
+    "tenant": 41
+  },
+  "source": {
+    "audit_records": 1142,
+    "migrations": [
+      "0001_init.sql",
+      "0002_partition_maintenance.sql",
+      "0003_routes_and_decisions.sql",
+      "0004_budgets_limits_reliability.sql",
+      "0005_m4_hardening.sql",
+      "0006_governance.sql",
+      "0007_control_epoch.sql"
+    ],
+    "policies": 32,
+    "rows": 445092,
+    "tables": 16
+  },
+  "started_at": "2026-12-08T19:11:00.704613+00:00",
+  "timings_seconds": {
+    "dump_s": 2.344,
+    "restore_s": 4.134,
+    "snapshot_source_s": 1.274,
+    "verify_s": 0.112
+  }
+}
