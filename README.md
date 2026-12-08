@@ -17,7 +17,17 @@ quota tracking, connect/TTFT/total timeouts, per-tenant and per-key rate and con
 (Valkey, local fallback), and hard/soft monthly budgets with atomic per-attempt reservations,
 idempotent settlement and a lease sweeper (Postgres, ADR-022). MEASURED fault injection
 ([artefact](benchmarks/results/m4-fault-injection-20261208T141034Z/)): 200/200 requests served during a provider outage; a 60-request hard-budget
-race stayed within its limit with no reservation left over.
+race stayed within its limit with no reservation left over. M4 hardening added per-deployment
+capacity limits, a strict fail-closed rate-limit mode and reservation retention; the re-run
+overhead benchmark ([artefact](benchmarks/results/m4-overhead-20261208T143356Z-7df083c9/),
+MEASURED) meets NF-1 for ungoverned tenants (p50 1.31 ms) and misses it for tenants with a
+budget and limits (p50 6.83 ms).
+**M6** (multi-tenant governance) complete: tenant and project lifecycle, operator /
+tenant_admin / viewer roles with scoped expiring admin credentials, a separate `nexus_admin`
+database role, key rotation and revocation propagated across replicas over Valkey, tighten-only
+tenant policy for tenant admins, project and key budgets, per-tenant retention and deletion
+purge, a hash-chained content-free admin audit trail, and usage and governance reporting
+(ADR-023).
 Learned routing is not enabled in production.
 Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).

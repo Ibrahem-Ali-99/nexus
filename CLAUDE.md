@@ -4,7 +4,7 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 
 ## Current phase
 
-**M0, M2, M2b (gate G1: FAIL), M1 (gateway vertical slice), M1 hardening, M3a (constraint routing and decision records) and M4 (reliability and budgets, 2026-12-08) are complete; no further milestone is authorised.** Learned routing stays disabled in production. Do not start M3b, M5, M6 or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
+**M0, M2, M2b (gate G1: FAIL), M1 (gateway vertical slice), M1 hardening, M3a (constraint routing and decision records), M4 (reliability and budgets) with its hardening pass, and M6 (multi-tenant governance, 2026-12-08) are complete; no further milestone is authorised.** Learned routing stays disabled in production. Do not start M3b, M5, M7 or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
 
 ## Document map
 

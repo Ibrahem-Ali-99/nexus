@@ -227,11 +227,8 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   tenant-chosen strings shown in the `x-nexus-policy-version` header to the tenant's own
   callers; do not put sensitive information in them.
 - **No per-route authorisation.** Any key of a tenant may use any active route of that tenant;
-  key and tenant allow-lists still apply to the route's candidates. The admin API has a single
-  operator credential (no per-tenant admin roles yet; M6).
-- **Admin writes use the gateway's database role.** Route and allow-list writes run as the
-  application role under tenant RLS; a separate, more narrowly privileged admin role is deferred
-  (limitation; tracked with the M6 admin work).
+  key and tenant allow-lists still apply to the route's candidates. (Admin roles and the
+  separate admin database role arrived in M6; see below.)
 - **Empty tenant allow-list means unrestricted**, so the admin API only accepts it as an
   explicit `{"unrestricted": true}`; `{"allowed_models": []}` is rejected (422). Changes are
   logged (tenant and count, never names of other tenants).
@@ -285,3 +282,26 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   `budget` row (RLS-scoped; the admin API is the intended writer). `rate_limit.api_key_id` has no
   composite foreign key to `(tenant_id, id)` of `api_key`; the admin API checks the key belongs
   to the tenant.
+
+### M6 governance (2026-12-08)
+
+**Authorisation matrix** (`nexus.governance.rbac`, the single decision point; anything not granted is denied; refusals answer 403 and are audited, missing or invalid credentials 401):
+
+| Permission | operator | tenant_admin (own tenant) | viewer (own tenant) |
+|---|---|---|---|
+| Create/list tenants, configuration view, global audit and chain verification, deployment capacity | yes | — | — |
+| Tenant lifecycle (suspend, resume, delete) | yes | — | — |
+| Tenant envelope: tenant budget, tenant limits, usage retention, rate-limit outage mode | yes | — | — |
+| Relax privacy floor, widen regions, widen or lift the model allow-list | yes | — | — |
+| Tighten floor, narrow regions, restrict or shrink the model allow-list | yes | yes | — |
+| Projects, keys (create, revoke, rotate, key limits), project and key budgets, routes | yes | yes | — |
+| Admin credentials (mint, list, revoke) | yes | own tenant; `tenant_admin`/`viewer` only; never outliving its own | — |
+| Read tenant, projects, keys (no hashes), budgets, routes, decisions, usage, tenant audit | yes | yes | yes |
+
+- **Credentials.** `nxa-<env>-<prefix>-<secret>`, 256-bit, HMAC-peppered, ≤ 90 days, revocable; revocation cascades to credentials minted by the revoked one. `NEXUS_ADMIN_TOKEN` remains the break-glass operator. Failed well-formed credential presentations are audited (at most 30 per minute per process; the rest logged).
+- **Database roles.** The admin API uses `nexus_admin` (non-owner, `NOBYPASSRLS`, column-level grants, forced RLS by tenant context); `nexus_app` has no control-plane writes and cannot append audit records. Tested: the app role cannot insert keys, revoke keys, write routes, budgets, limits or tenant policy; the admin role cannot read key hashes, delete keys, switch off RLS or write another tenant's rows.
+- **Guards in the database.** A revoked key cannot be un-revoked and a key's expiry can only move earlier (trigger, binding the owner too); tenant status moves only active ↔ suspended → deleted → purged; an archived project stays archived. Suspended, deleted and purged tenants and archived projects authenticate nothing.
+- **Audit.** Hash chain over every admin change, refusal and failure (content-free details, size-bounded); immutable by trigger; purge only of a prefix older than 365 days, re-anchoring the chain. Verification (`GET /admin/v1/audit/verify`) detects edits, insertions, deletions and reordering by anyone without schema-owner rights; truncating the newest records by the owner is not detected until external anchoring (deferred).
+- **Invalidation.** See ADR-023: cache bypass while not subscribed, reset on reconnect, heartbeat, generation counters. Residual: a failed publish while subscribers are connected leaves other replicas on cached state up to the TTL (≤ 60 s).
+- **Configuration view.** Secret settings appear only as `"configured"` or null; the fingerprint covers non-secret settings only. A non-secret URL setting containing credentials (e.g. userinfo in `NEXUS_OTLP_ENDPOINT`) would be shown; do not put credentials there.
+- **Limitations.** Admin sign-in is token-based (OIDC/MFA deferred); the audit chain is not anchored externally; `evaluator` role deferred; per-process throttling of failed-auth auditing; budget totals remain writable by `nexus_app` (needed for settlement); exact cache, crypto-shredding and a restore drill are not part of this change.
