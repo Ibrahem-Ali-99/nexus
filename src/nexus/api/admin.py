@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -44,6 +44,7 @@ from nexus.governance.service import (
 from nexus.metering.budget import BudgetLedger, BudgetMode, BudgetScope
 from nexus.metering.limits import Limits, LimitStore, UnknownKeyError
 from nexus.pipeline.drain import Drain
+from nexus.policy.activation_gate import GateRejectedError, check_evidence
 from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
 from nexus.policy.shadow_store import (
     MAX_SHADOW_DAYS,
@@ -51,7 +52,7 @@ from nexus.policy.shadow_store import (
     ShadowNotFoundError,
     ShadowStore,
 )
-from nexus.routing.routes import NAME_PATTERN, PolicyError
+from nexus.routing.routes import NAME_PATTERN, PolicyError, parse_policy, route_fingerprint
 from nexus.store.db import CrossTenantWriteError, StoreUnavailableError
 from nexus.store.decisions import MAX_PAGE, DecisionReader
 from nexus.store.evaluation import EvalRunConflictError, EvalRunStore
@@ -82,6 +83,9 @@ class AdminServices:
     configuration: Callable[[], dict[str, Any]] | None = None
     shadows: ShadowStore | None = None
     evaluations: EvalRunStore | None = None
+    # The evaluation gate on route activation (ADR-025): the oldest evidence accepted, or None
+    # when the operator turned the gate off (NEXUS_ROUTE_ACTIVATION_GATE=off).
+    route_gate_max_age: timedelta | None = None
 
 
 # Request models -------------------------------------------------------------------------------
@@ -110,6 +114,7 @@ class CreateRouteRequest(_Strict):
     name: str = Field(min_length=1, max_length=128)
     definition: dict[str, Any]
     activate: bool = False
+    evaluation_run_id: str | None = Field(default=None, max_length=200)
 
 
 class CreateShadowRequest(_Strict):
@@ -137,6 +142,8 @@ class RegisterRunRequest(_Strict):
 
 class ActivateRouteRequest(_Strict):
     version: int = Field(ge=1, le=2**31 - 1)
+    # The registered evaluation run approving this exact version (required while the gate is on).
+    evaluation_run_id: str | None = Field(default=None, max_length=200)
 
 
 class AllowedModelsRequest(_Strict):
@@ -764,6 +771,42 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
             return frozenset()
         return await services.visible_aliases(tenant_id)
 
+    async def gate(
+        tenant_id: uuid.UUID, name: str, definition: Mapping[str, Any], run_id: str | None
+    ) -> dict[str, str]:
+        """The evaluation gate (ADR-025): audit details approving ``definition``, or 409."""
+        if services.route_gate_max_age is None:
+            return {"evaluation_gate": "off"}
+        if not run_id:
+            raise HTTPException(
+                status_code=409,
+                detail="activation needs evaluation_run_id: a registered run that passed",
+            )
+        run = await need(services.evaluations, "evaluation store").get(run_id)
+        if run is None:
+            raise HTTPException(status_code=409, detail="evaluation run not registered")
+        try:
+            candidate = route_fingerprint(parse_policy(name, 1, definition))
+        except PolicyError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        active: str | None = None
+        try:
+            for version in await need(services.routes, "route store").versions(tenant_id, name):
+                if version.active:
+                    active = route_fingerprint(parse_policy(name, 1, version.definition))
+        except RouteNotFoundError:
+            active = None  # the route's first version
+        try:
+            evidence = check_evidence(
+                run, candidate_fingerprint=candidate, active_fingerprint=active,
+                now=datetime.now(UTC), max_age=services.route_gate_max_age,
+            )  # fmt: skip
+        except GateRejectedError as error:
+            raise HTTPException(
+                status_code=409, detail=f"evaluation gate ({error.reason}): {error.detail}"
+            ) from error
+        return {"evaluation_gate": "pass", **evidence.audit()}
+
     @app.post("/admin/v1/tenants/{tenant_id}/routes", status_code=201)
     async def create_route(
         tenant_id: uuid.UUID, body: CreateRouteRequest, actor: Actor = Authenticated
@@ -773,6 +816,11 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
             raise HTTPException(status_code=422, detail="route name has a reserved suffix")
         routes = need(services.routes, "route store")
         aliases = await aliases_of(tenant_id)
+        approval = (
+            await gate(tenant_id, body.name, body.definition, body.evaluation_run_id)
+            if body.activate
+            else {}
+        )
         try:
             async with governance().change(
                 actor, action="route.create", tenant_id=tenant_id, target_type="route",
@@ -782,7 +830,9 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
                     tenant_id, body.name, body.definition, visible_aliases=aliases,
                     activate=body.activate,
                 )  # fmt: skip
-                change.details |= {"version": policy.version, "activated": body.activate}
+                change.details |= {
+                    "version": policy.version, "activated": body.activate, **approval
+                }  # fmt: skip
                 change.events.append(Event(Kind.TENANT, tenant_id))
         except PolicyError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
@@ -824,12 +874,21 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
         routes = need(services.routes, "route store")
         aliases = await aliases_of(tenant_id)
         try:
+            target = [
+                v for v in await routes.versions(tenant_id, name) if v.version == body.version
+            ]
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="route version not found") from error
+        if not target:
+            raise HTTPException(status_code=404, detail="route version not found")
+        approval = await gate(tenant_id, name, target[0].definition, body.evaluation_run_id)
+        try:
             async with governance().change(
                 actor, action="route.activate", tenant_id=tenant_id, target_type="route",
                 target_id=name,
             ) as change:  # fmt: skip
                 await routes.activate(tenant_id, name, body.version, visible_aliases=aliases)
-                change.details["version"] = body.version
+                change.details |= {"version": body.version, **approval}
                 change.events.append(Event(Kind.TENANT, tenant_id))
         except RouteConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error

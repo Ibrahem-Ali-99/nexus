@@ -11,7 +11,7 @@ import json
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -90,6 +90,10 @@ class Settings(BaseSettings):
     # Poll interval of the Postgres invalidation backstop (migration 0007): the longest a
     # replica serves cached policy after a change whose pub/sub event was lost.
     control_epoch_poll_seconds: float = Field(default=2.0, gt=0, le=60)
+    # The evaluation gate on route activation (ADR-025): "enforce" requires a registered,
+    # passing run bound to the exact version; "off" is an explicit, audited operator choice.
+    route_activation_gate: Literal["enforce", "off"] = "enforce"
+    route_gate_max_age_days: int = Field(default=30, ge=1, le=365)
     tenant_purge_grace_days: int = Field(default=30, ge=1, le=3650)
     audit_retention_days: int = Field(default=400, ge=365)
     key_rotation_grace_seconds: int = Field(default=3600, ge=0, le=7 * 86400)

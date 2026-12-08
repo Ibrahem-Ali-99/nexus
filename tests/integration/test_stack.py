@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import anyio
 import asyncpg
@@ -22,6 +23,7 @@ from nexus.config import Settings
 from nexus.evaluation import replay
 from nexus.metering.ledger import SpillFiles
 from nexus.providers import mock
+from nexus.routing.routes import parse_policy, route_fingerprint
 from nexus.serve import Runtime, build_runtime
 from tests.integration.conftest import Tenants
 from tests.test_gateway import Observed, _free_port, _serve
@@ -71,7 +73,12 @@ class Live:
 
 
 @pytest.fixture
-async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> AsyncIterator[Live]:
+async def live(
+    owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path, request: pytest.FixtureRequest
+) -> AsyncIterator[Live]:
+    # The evaluation gate (ADR-025) is off here unless a test asks for it (indirect param):
+    # these tests are about the request path, and the gate has its own test below.
+    gate = getattr(request, "param", "off")
     mock_port, gateway_port, admin_port = _free_port(), _free_port(), _free_port()
     observed = Observed(mock.create_app())
     mock_server, mock_task = await _serve(observed, mock_port)
@@ -105,12 +112,13 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
         env="test",
         database_url=os.environ["NEXUS_DATABASE_URL"],
         admin_database_url=os.environ["NEXUS_ADMIN_DATABASE_URL"],
-        key_peppers=os.environ.get("NEXUS_KEY_PEPPERS", '{"1": "' + "cA==" * 11 + '"}'),
+        key_peppers=os.environ.get("NEXUS_KEY_PEPPERS", '{"1": "' + "cHBw" * 11 + '"}'),
         admin_token=ADMIN_TOKEN,
         usage_spill_dir=tmp_path / "spill",
         usage_flush_interval_seconds=0.05,
         auth_cache_ttl_seconds=60,  # revocation must invalidate the cache, not rely on TTL
         registry_cache_ttl_seconds=0,
+        route_activation_gate=gate,
     )
     runtime = await build_runtime(settings)
     runtime.ledger.start()
@@ -739,3 +747,107 @@ async def test_shadow_policy_records_without_affecting_requests_and_stops_at_its
         ("shadow.state", "ok"),
         ("shadow.delete", "ok"),
     ]
+
+
+def _gate_run(
+    run_id: str, fingerprints: dict[str, str], baseline: str, verdict: str
+) -> dict[str, Any]:
+    """A registrable, content-free evaluation report bound to route fingerprints (ADR-025)."""
+    return {
+        "report": {
+            "experiment": "gate-test",
+            "dataset": "mock-smoke@v1",
+            "regression": verdict == "regression",
+            "arms": {},
+            "baseline": baseline,
+            "thresholds": {"max_quality_drop": 0.02},
+            "comparisons": {arm: {"verdict": verdict} for arm in fingerprints if arm != baseline},
+            "gate_schema": 1,
+            "route_fingerprints": fingerprints,
+            "config_fingerprint": "c" * 64,
+        },
+        "provenance": {
+            "run_id": run_id,
+            "git_sha": "a" * 40,
+            "git_dirty": False,
+            "dataset_fingerprint": "d" * 64,
+        },
+    }
+
+
+@pytest.mark.parametrize("live", ["enforce"], indirect=True)
+async def test_route_activation_requires_passing_evidence_bound_to_the_version(
+    live: Live,
+) -> None:
+    """ADR-025 through the admin API: no evidence, unbound, regressing and inconclusive runs
+    and runs against another baseline are refused; a passing bound run activates and the
+    approval is audited with the run, dataset and route fingerprints."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    v1 = {"strategy": "static", "candidates": ["t/echo"]}
+    v2 = {"strategy": "static", "candidates": ["t/long", "t/echo"]}
+    fp1 = route_fingerprint(parse_policy("x", 1, v1))
+    fp2 = route_fingerprint(parse_policy("x", 1, v2))
+    suffix = uuid.uuid4().hex[:8]
+    runs = {
+        "first": _gate_run(f"eval-gate-first-{suffix}", {"m": "0" * 64, "v1": fp1}, "m", "pass"),
+        "bad": _gate_run(f"eval-gate-bad-{suffix}", {"v1": fp1, "v2": fp2}, "v1", "regression"),
+        "unsure": _gate_run(
+            f"eval-gate-unsure-{suffix}", {"v1": fp1, "v2": fp2}, "v1", "inconclusive"
+        ),
+        "otherbase": _gate_run(
+            f"eval-gate-other-{suffix}", {"m": "0" * 64, "v2": fp2}, "m", "pass"
+        ),
+        "good": _gate_run(f"eval-gate-good-{suffix}", {"v1": fp1, "v2": fp2}, "v1", "pass"),
+    }
+    async with httpx.AsyncClient() as http:
+        for body in runs.values():
+            r = await http.post(
+                f"{live.admin}/admin/v1/evaluations/runs", headers=headers, json=body
+            )
+            assert r.status_code == 201, r.text
+        create = {"name": "gated", "activate": True, "definition": v1}
+        r = await http.post(f"{base}/routes", headers=headers, json=create)
+        assert r.status_code == 409, r.text  # no evidence
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json=create | {"evaluation_run_id": runs["bad"]["provenance"]["run_id"]},
+        )
+        assert r.status_code == 409  # that run evaluated v2 against v1, not v1
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json=create | {"evaluation_run_id": runs["first"]["provenance"]["run_id"]},
+        )
+        assert r.status_code == 201, r.text
+        r = await http.post(
+            f"{base}/routes", headers=headers, json={"name": "gated", "definition": v2}
+        )
+        assert r.status_code == 201, r.text
+        version = r.json()["version"]
+        activate = f"{base}/routes/gated/activate"
+        for key, reason in (
+            (None, "evaluation_run_id"),
+            ("bad", "regression"),
+            ("unsure", "inconclusive"),
+            ("otherbase", "baseline"),
+        ):
+            body: dict[str, Any] = {"version": version}
+            if key is not None:
+                body["evaluation_run_id"] = runs[key]["provenance"]["run_id"]
+            r = await http.post(activate, headers=headers, json=body)
+            assert r.status_code == 409, (key, r.text)
+            assert reason in r.json()["detail"], (key, r.text)
+        r = await http.get(f"{base}/routes/gated", headers=headers)
+        assert [v["active"] for v in r.json()["versions"]] == [True, False]
+        good = runs["good"]["provenance"]["run_id"]
+        r = await http.post(
+            activate, headers=headers, json={"version": version, "evaluation_run_id": good}
+        )
+        assert r.status_code == 204, r.text
+        r = await http.get(f"{base}/audit", headers=headers, params={"limit": 200})
+        approvals = [rec for rec in r.json()["records"] if rec["action"] == "route.activate"]
+        assert approvals[-1]["details"]["evaluation_run"] == good
+        assert approvals[-1]["details"]["route_fingerprint"] == fp2
+        assert approvals[-1]["details"]["dataset_fingerprint"] == "d" * 64

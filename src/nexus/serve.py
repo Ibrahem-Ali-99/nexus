@@ -293,6 +293,11 @@ async def build_runtime(settings: Settings) -> Runtime:
             ),
             key_rotation_grace=timedelta(seconds=settings.key_rotation_grace_seconds),
             configuration=lambda: describe(settings),
+            route_gate_max_age=(
+                timedelta(days=settings.route_gate_max_age_days)
+                if settings.route_activation_gate == "enforce"
+                else None
+            ),
         )
     return Runtime(
         database,

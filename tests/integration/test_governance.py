@@ -37,7 +37,7 @@ from tests.integration.conftest import ADMIN_URL, Tenants
 pytestmark = pytest.mark.anyio
 
 OPERATOR_TOKEN = "o" * 40
-PEPPERS = Peppers.from_json(os.environ.get("NEXUS_KEY_PEPPERS", '{"1": "' + "cA==" * 11 + '"}'), 1)
+PEPPERS = Peppers.from_json(os.environ.get("NEXUS_KEY_PEPPERS", '{"1": "' + "cHBw" * 11 + '"}'), 1)
 REDIS_URL = os.environ.get("NEXUS_REDIS_URL")
 DEPLOYMENT = uuid.uuid4()
 

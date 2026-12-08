@@ -31,6 +31,8 @@ from nexus.evaluation.stats import (
     percentile_interval,
     stratified_cluster_resample,
 )
+from nexus.policy.activation_gate import GATE_SCHEMA
+from nexus.routing.routes import definition_fingerprint, route_fingerprint
 
 PASS, REGRESSION, INCONCLUSIVE = "pass", "regression", "inconclusive"
 
@@ -199,6 +201,12 @@ def summarise(  # noqa: PLR0912, PLR0915 (one report, kept linear)
         "thresholds": {k: getattr(gates, k) for k in gates.__dataclass_fields__},
         "arms": summary,
         "comparisons": comparisons,
+        # Binds the run to exact route versions and configuration (route activation gate).
+        "gate_schema": GATE_SCHEMA,
+        "route_fingerprints": {
+            a.name: route_fingerprint(a.policy) for a in config.arms if a.policy is not None
+        },
+        "config_fingerprint": definition_fingerprint(config.raw),
         "regression": regression,
         "label": "MEASURED offline on the named dataset; not a production routing result",
         "route_arms": (

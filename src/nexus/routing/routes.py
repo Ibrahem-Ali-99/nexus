@@ -12,6 +12,7 @@ are deliberately not representable here: gate G1 failed and RT-1 keeps them out 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -322,3 +323,16 @@ def _preferences(value: object) -> Preferences:
         prefer_regions=_names(value.get("prefer_regions"), "prefer_regions", 64),
         assumed_output_tokens=256 if assumed is None else assumed,
     )
+
+
+def definition_fingerprint(definition: Mapping[str, Any]) -> str:
+    """SHA-256 of a canonical definition (sorted keys, compact separators): the identity an
+    evaluation run and a stored route version are bound by (M7 follow-up, ADR-024)."""
+    payload = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def route_fingerprint(policy: RoutePolicy) -> str:
+    """The fingerprint of a parsed policy's canonical definition; independent of name and
+    version, so an offline route arm and the stored version it evaluated match."""
+    return definition_fingerprint(policy_definition(policy))
