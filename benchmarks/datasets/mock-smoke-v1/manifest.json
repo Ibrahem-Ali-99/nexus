@@ -1,6 +1,6 @@
 {
   "items": "items.jsonl",
-  "items_sha256": "abf417a853c4419a421c78ccf42e78ff6d5bcccb55e83b2557f99822c867423c",
+  "items_sha256": "89404217039455c0221276a8d3b481f6621ecf263162ce4ce81d752a8766d5ba",
   "licence": "CC0-1.0",
   "name": "mock-smoke",
   "source": "synthetic prompts written for NEXUS; the reference is the mock provider's deterministic output for tokens=4",

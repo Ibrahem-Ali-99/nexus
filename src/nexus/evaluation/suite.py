@@ -191,7 +191,9 @@ def write_jsonl(
     directory.mkdir(parents=True, exist_ok=False)
     items_path = directory / "items.jsonl"
     items_path.write_text(
-        "".join(json.dumps(item, sort_keys=True) + "\n" for item in items), encoding="utf-8"
+        "".join(json.dumps(item, sort_keys=True) + "\n" for item in items),
+        encoding="utf-8",
+        newline="\n",  # the pinned hash must not depend on the platform's line endings
     )
     manifest = {
         "name": name,
@@ -202,5 +204,7 @@ def write_jsonl(
         "items_sha256": _file_sha256(items_path),
     }
     path = directory / "manifest.json"
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
     return path
