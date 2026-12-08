@@ -22,7 +22,7 @@ import os
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -45,8 +45,8 @@ ON CONFLICT DO NOTHING
 INSERT_DECISION = """
 INSERT INTO nexus.routing_decision (
     request_id, ts, tenant_id, strategy, policy_version, chosen, reason_code,
-    classification_inputs, top_candidates
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
+    classification_inputs, top_candidates, route, route_version, candidates, inputs
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13::jsonb)
 ON CONFLICT DO NOTHING
 """
 
@@ -59,6 +59,14 @@ class DecisionRecord:
     reason_code: str
     classification_inputs: dict[str, str]
     top_candidates: list[dict[str, str]]
+    # M3a: the route used (None for a concrete alias), every considered candidate with its
+    # status ("eligible" or the first violated constraint) and the content-free selection
+    # inputs, so the decision can be audited and replayed offline. Defaults keep spill files
+    # written before M3a readable.
+    route: str | None = None
+    route_version: int | None = None
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    inputs: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -102,6 +110,10 @@ class UsageRecord:
             d.reason_code,
             json.dumps(d.classification_inputs, sort_keys=True),
             json.dumps(d.top_candidates, sort_keys=True),
+            d.route,
+            d.route_version,
+            json.dumps(d.candidates, sort_keys=True),
+            json.dumps(d.inputs, sort_keys=True),
         )
 
 

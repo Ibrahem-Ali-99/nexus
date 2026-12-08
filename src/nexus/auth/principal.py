@@ -25,7 +25,8 @@ class Principal:
     api_key_id: uuid.UUID
     classification_floor: PrivacyTier  # max(tenant floor, key floor)
     allowed_regions: tuple[str, ...]
-    allowed_models: tuple[str, ...]
+    allowed_models: tuple[str, ...]  # the key's allow-list
+    tenant_allowed_models: tuple[str, ...] = ()  # the tenant's allow-list (M3a)
 
 
 KeyLookup = Callable[[str], Awaitable[KeyRecord | None]]
@@ -90,10 +91,16 @@ class Authenticator:
             ),
             allowed_regions=record.allowed_regions,
             allowed_models=record.allowed_models,
+            tenant_allowed_models=record.tenant_allowed_models,
         )
         if self._ttl > 0:
             self._cache[cache_key] = (now + self._ttl, principal, record.expires_at)
         return principal
+
+    def invalidate_tenant(self, tenant_id: uuid.UUID) -> None:
+        """Drop cached principals of a tenant whose allow-list or floors changed."""
+        for cache_key in [k for k, v in self._cache.items() if v[1].tenant_id == tenant_id]:
+            del self._cache[cache_key]
 
     def invalidate_key(self, api_key_id: uuid.UUID) -> None:
         for cache_key in [k for k, v in self._cache.items() if v[1].api_key_id == api_key_id]:

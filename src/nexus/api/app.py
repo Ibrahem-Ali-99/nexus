@@ -15,11 +15,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.requests import ClientDisconnect
 from starlette.types import Receive, Scope, Send
 
@@ -35,7 +36,10 @@ from nexus.pipeline import errors
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.pipeline.errors import GatewayError
+from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
+from nexus.routing.routes import NAME_PATTERN, PolicyError
 from nexus.store.db import StoreUnavailableError
+from nexus.store.decisions import MAX_PAGE, DecisionReader
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
 
@@ -149,6 +153,13 @@ def create_gateway_app(services: GatewayServices) -> FastAPI:
                 services.drain.exit()
                 services.metrics.in_flight.dec()
 
+    @app.exception_handler(StoreUnavailableError)
+    async def store_unavailable(_: Request, error: StoreUnavailableError) -> JSONResponse:
+        log.warning("store unavailable", extra={"nexus": {"error": str(error)}})
+        return JSONResponse(
+            errors.service_unavailable().envelope(), status_code=503, headers={"retry-after": "1"}
+        )
+
     @app.exception_handler(Exception)
     async def unhandled(_: Request, error: Exception) -> JSONResponse:
         log.error("unhandled error", exc_info=error)
@@ -225,6 +236,38 @@ class CreateKeyRequest(BaseModel):
     expires_at: datetime | None = None
 
 
+class CreateRouteRequest(BaseModel):
+    """A route version. ``definition`` is validated by ``nexus.routing.routes.parse_policy``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    definition: dict[str, Any]
+    activate: bool = False
+
+
+class ActivateRouteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, le=2**31 - 1)
+
+
+class AllowedModelsRequest(BaseModel):
+    """An empty list lifts the restriction, so it must be asked for explicitly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_models: list[str] = Field(default_factory=list, max_length=256)
+    unrestricted: bool = False
+
+    @model_validator(mode="after")
+    def _explicit_unrestricted(self) -> AllowedModelsRequest:
+        if self.unrestricted == bool(self.allowed_models):
+            msg = "give a non-empty allowed_models, or unrestricted=true with no models"
+            raise ValueError(msg)
+        return self
+
+
 class CreatedKeyResponse(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -241,6 +284,9 @@ class AdminServices:
     metrics: GatewayMetrics
     drain: Drain
     ready: Readiness
+    routes: RouteStore | None = None
+    decisions: DecisionReader | None = None
+    visible_aliases: Callable[[uuid.UUID], Awaitable[frozenset[str]]] | None = None
 
 
 def create_admin_app(services: AdminServices) -> FastAPI:
@@ -313,4 +359,165 @@ def create_admin_app(services: AdminServices) -> FastAPI:
         )
         return Response(status_code=204)
 
+    _add_routing_endpoints(app, services, require_admin)
     return app
+
+
+def _add_routing_endpoints(  # noqa: PLR0915 (endpoint definitions only)
+    app: FastAPI, services: AdminServices, require_admin: Callable[[Request], None]
+) -> None:
+    """Routes, tenant allow-list and decision retrieval (M3a). All tenant-scoped through RLS."""
+    admin = [Depends(require_admin)]
+
+    def route_store() -> RouteStore:
+        if services.routes is None:
+            raise HTTPException(status_code=503, detail="route store not configured")
+        return services.routes
+
+    def route_name(name: str) -> str:
+        if not NAME_PATTERN.fullmatch(name):
+            raise HTTPException(status_code=404, detail="route not found")
+        return name
+
+    async def aliases_of(tenant_id: uuid.UUID) -> frozenset[str]:
+        if services.visible_aliases is None:
+            return frozenset()
+        return await services.visible_aliases(tenant_id)
+
+    def decision_reader() -> DecisionReader:
+        if services.decisions is None:
+            raise HTTPException(status_code=503, detail="decision store not configured")
+        return services.decisions
+
+    @app.post("/admin/v1/tenants/{tenant_id}/routes", status_code=201, dependencies=admin)
+    async def create_route(tenant_id: uuid.UUID, body: CreateRouteRequest) -> dict[str, Any]:
+        aliases = await aliases_of(tenant_id)
+        try:
+            policy = await route_store().create(
+                tenant_id,
+                body.name,
+                body.definition,
+                visible_aliases=aliases,
+                activate=body.activate,
+            )
+        except PolicyError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except RouteConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="tenant not found") from error
+        log.info(
+            "route version created",
+            extra={
+                "nexus": {
+                    "tenant_id": str(tenant_id),
+                    "policy_version": policy.policy_version,
+                    "activated": body.activate,
+                }
+            },
+        )
+        return {"name": policy.name, "version": policy.version, "active": body.activate}
+
+    # ``:path`` because route names may contain "/" (NAME_PATTERN); the suffixed paths below
+    # are matched by method, so they do not collide with this GET.
+    @app.get("/admin/v1/tenants/{tenant_id}/routes/{name:path}", dependencies=admin)
+    async def get_route(tenant_id: uuid.UUID, name: str) -> dict[str, Any]:
+        name = route_name(name)
+        try:
+            versions = await route_store().versions(tenant_id, name)
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="route not found") from error
+        return {
+            "name": name,
+            "versions": [
+                {
+                    "version": v.version,
+                    "definition": v.definition,
+                    "created_at": v.created_at.isoformat(),
+                    "active": v.active,
+                }
+                for v in versions
+            ],
+        }
+
+    @app.post(
+        "/admin/v1/tenants/{tenant_id}/routes/{name:path}/activate",
+        status_code=204,
+        dependencies=admin,
+    )
+    async def activate_route(
+        tenant_id: uuid.UUID, name: str, body: ActivateRouteRequest
+    ) -> Response:
+        name = route_name(name)
+        aliases = await aliases_of(tenant_id)
+        try:
+            await route_store().activate(tenant_id, name, body.version, visible_aliases=aliases)
+        except RouteConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="route version not found") from error
+        log.info(
+            "route activated",
+            extra={
+                "nexus": {"tenant_id": str(tenant_id), "policy_version": f"{name}@v{body.version}"}
+            },
+        )
+        return Response(status_code=204)
+
+    @app.post(
+        "/admin/v1/tenants/{tenant_id}/routes/{name:path}/deactivate",
+        status_code=204,
+        dependencies=admin,
+    )
+    async def deactivate_route(tenant_id: uuid.UUID, name: str) -> Response:
+        name = route_name(name)
+        try:
+            await route_store().deactivate(tenant_id, name)
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="route not active") from error
+        log.info("route deactivated", extra={"nexus": {"tenant_id": str(tenant_id), "route": name}})
+        return Response(status_code=204)
+
+    @app.put("/admin/v1/tenants/{tenant_id}/allowed-models", status_code=204, dependencies=admin)
+    async def set_allowed_models(tenant_id: uuid.UUID, body: AllowedModelsRequest) -> Response:
+        try:
+            await route_store().set_tenant_allowed_models(tenant_id, tuple(body.allowed_models))
+        except PolicyError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except RouteNotFoundError as error:
+            raise HTTPException(status_code=404, detail="tenant not found") from error
+        services.authenticator.invalidate_tenant(tenant_id)
+        log.info(
+            "tenant allow-list updated",
+            extra={
+                "nexus": {
+                    "tenant_id": str(tenant_id),
+                    "allowed_models": len(body.allowed_models),
+                    "unrestricted": body.unrestricted,
+                }
+            },
+        )
+        return Response(status_code=204)
+
+    @app.get("/admin/v1/tenants/{tenant_id}/decisions/{request_id}", dependencies=admin)
+    async def get_decision(tenant_id: uuid.UUID, request_id: uuid.UUID) -> dict[str, Any]:
+        record = await decision_reader().get(tenant_id, request_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="decision not found (or not yet flushed)")
+        return record
+
+    @app.get("/admin/v1/tenants/{tenant_id}/decisions", dependencies=admin)
+    async def list_decisions(
+        tenant_id: uuid.UUID,
+        limit: int = 50,
+        before: datetime | None = None,
+        before_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= MAX_PAGE:
+            raise HTTPException(status_code=422, detail=f"limit must be 1-{MAX_PAGE}")
+        if before_id is not None and before is None:
+            raise HTTPException(status_code=422, detail="before_id requires before")
+        records = await decision_reader().recent(
+            tenant_id, limit=limit, before=before, before_id=before_id
+        )
+        return {"decisions": records}

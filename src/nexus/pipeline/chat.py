@@ -32,8 +32,10 @@ from nexus.pipeline.drain import Drain
 from nexus.pipeline.errors import GatewayError
 from nexus.pipeline.request import ChatRequest, parse_chat_request, recordable_model
 from nexus.policy.classification import effective_classification
-from nexus.policy.constraints import Requirements, filter_candidates
-from nexus.policy.registry import Deployment
+from nexus.policy.constraints import Requirements
+from nexus.policy.model import Deployment
+from nexus.policy.routes_store import ActiveRoute
+from nexus.policy.selection import IneligibleChoiceError, Selection, select_model, snapshot
 from nexus.providers.egress import EgressDeniedError, EgressPermit
 from nexus.providers.types import (
     ProviderAdapter,
@@ -43,7 +45,6 @@ from nexus.providers.types import (
     UpstreamStream,
     Usage,
 )
-from nexus.routing.strategy import Candidate, Decision, RoutingRequest, RoutingStrategy
 from nexus.telemetry import tracing
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
@@ -53,6 +54,17 @@ log = logging.getLogger("nexus.pipeline")
 
 class DeploymentSource(Protocol):
     async def deployments(self, tenant_id: uuid.UUID) -> dict[str, Deployment]: ...
+
+
+class RouteSource(Protocol):
+    async def active(self, tenant_id: uuid.UUID) -> Mapping[str, ActiveRoute]: ...
+
+
+class NoRoutes:
+    """A route source without routes: every ``model`` is a concrete alias (static)."""
+
+    async def active(self, tenant_id: uuid.UUID) -> Mapping[str, ActiveRoute]:
+        return {}
 
 
 class UsageSink(Protocol):
@@ -128,7 +140,7 @@ class ChatPipeline:
         self,
         *,
         registry: DeploymentSource,
-        strategy: RoutingStrategy,
+        routes: RouteSource,
         adapters: Mapping[str, ProviderAdapter],
         ledger: UsageSink,
         metrics: GatewayMetrics,
@@ -137,7 +149,7 @@ class ChatPipeline:
         heartbeat_seconds: float,
     ) -> None:
         self._registry = registry
-        self._strategy = strategy
+        self._routes = routes
         self._adapters = adapters
         self._ledger = ledger
         self._metrics = metrics
@@ -167,18 +179,36 @@ class ChatPipeline:
                 capabilities=request.capabilities,
                 estimated_input_tokens=estimate_text_tokens(characters),
                 requested_output_tokens=request.requested_output_tokens,
+                tenant_allowed_models=principal.tenant_allowed_models,
             )
-            eligible, excluded = filter_candidates(deployments.values(), requirements)
-            routed = self._strategy.decide(
-                RoutingRequest(requested=request.model),
-                [_candidate(d) for d in eligible],
+            active = (await self._routes.active(principal.tenant_id)).get(request.model)
+            if active is not None and request.model in deployments:
+                # A concrete alias always wins over a same-named route (activation rejects this
+                # shadowing; a later registry change can still introduce it).
+                log.warning(
+                    "route shadowed by a concrete alias", extra={"nexus": {"route": active.name}}
+                )
+                active = None
+            selection = self._select(request.model, active, deployments, requirements)
+            routed = selection.decision
+            decision = _decision_record(
+                selection,
+                principal,
+                request,
+                snapshot(
+                    requested=request.model,
+                    route=selection.route,
+                    route_definition=None if active is None else active.definition,
+                    deployments=deployments,
+                    requirements=requirements,
+                ),
             )
-            decision = _decision_record(routed, principal, request, classification, excluded)
             self._metrics.routing.labels(routed.strategy, routed.reason_code).inc()
             if routed.chosen is None:
                 raise errors.no_eligible_model()
             deployment = deployments[routed.chosen]
-            permit = self._permit(deployment, classification, principal.allowed_regions)
+            regions = _effective_regions(principal.allowed_regions, selection)
+            permit = self._permit(deployment, classification, regions)
         except GatewayError as error:
             self._record_rejection(
                 principal=principal,
@@ -202,6 +232,29 @@ class ChatPipeline:
             decision=decision,
             input_characters=characters,
         )
+
+    @staticmethod
+    def _select(
+        requested: str,
+        active: ActiveRoute | None,
+        deployments: Mapping[str, Deployment],
+        requirements: Requirements,
+    ) -> Selection:
+        if active is not None and active.policy is None:
+            # The stored definition no longer parses: fail closed rather than guess a model.
+            log.error("active route is unusable", extra={"nexus": {"route": active.name}})
+            raise errors.service_unavailable()
+        try:
+            return select_model(
+                requested=requested,
+                route=None if active is None else active.policy,
+                deployments=deployments,
+                requirements=requirements,
+            )
+        except IneligibleChoiceError as error:
+            # A strategy returned a model that failed a hard constraint: a bug. Fail closed.
+            log.error("routing chose an ineligible model", extra={"nexus": {"model": str(error)}})
+            raise errors.service_unavailable() from error
 
     def _permit(
         self, deployment: Deployment, classification: PrivacyTier, allowed_regions: tuple[str, ...]
@@ -230,7 +283,7 @@ class ChatPipeline:
             # The constraint filter already excluded such deployments; reaching this means a
             # bug or a misconfigured endpoint. Fail closed.
             log.error("egress permit refused", extra={"nexus": {"deployment": deployment.alias}})
-            raise errors.no_eligible_model() from error
+            raise errors.service_unavailable() from error
 
     def _adapter(self, deployment: Deployment) -> ProviderAdapter:
         adapter = self._adapters.get(deployment.provider)
@@ -610,25 +663,24 @@ class _DrainTimeoutError(Exception):
     """The shutdown grace period ended while the stream was still running."""
 
 
-def _candidate(deployment: Deployment) -> Candidate:
-    price = deployment.price
-    return Candidate(
-        name=deployment.alias,
-        input_price_per_mtok=float(price.input_per_mtok) if price else 0.0,
-        output_price_per_mtok=float(price.output_per_mtok) if price else 0.0,
-    )
-
-
 def _decision_record(
-    routed: Decision,
+    selection: Selection,
     principal: Principal,
     request: ChatRequest,
-    classification: PrivacyTier,
-    excluded: Mapping[str, Any],
+    inputs: dict[str, Any],
 ) -> DecisionRecord:
+    routed = selection.decision
+    candidates: list[dict[str, Any]] = []
+    for name in selection.considered:
+        status = selection.excluded.get(name, "eligible")
+        entry: dict[str, Any] = {"model": name, "status": status}
+        if status == "eligible":
+            entry["rank"] = routed.ranked.index(name) + 1 if name in routed.ranked else None
+        candidates.append(entry)
     top = [{"model": name, "status": "eligible"} for name in routed.ranked[:5]]
-    if request.model in excluded:  # why the requested alias was not usable (admin-only detail)
-        top.append({"model": request.model, "status": str(excluded[request.model])})
+    if request.model in selection.excluded:  # why the requested alias was not usable
+        top.append({"model": request.model, "status": selection.excluded[request.model]})
+    route = selection.route
     return DecisionRecord(
         strategy=routed.strategy,
         policy_version=routed.policy_version,
@@ -637,10 +689,32 @@ def _decision_record(
         classification_inputs={
             "floor": str(principal.classification_floor),
             "requested": str(request.requested_classification or ""),
-            "effective": str(classification),
+            "effective": str(selection.requirements.classification),
         },
         top_candidates=top,
+        route=None if route is None else route.name,
+        route_version=None if route is None else route.version,
+        candidates=candidates,
+        inputs=inputs,
     )
+
+
+def _effective_regions(tenant: tuple[str, ...], selection: Selection) -> tuple[str, ...]:
+    """The regions the egress permit re-checks: the tenant's, narrowed by the route's.
+
+    An empty tuple means "unrestricted", so an empty intersection of two non-empty lists must
+    never be passed on; it cannot occur for a chosen model (the filter checked both), and if it
+    does the request fails closed.
+    """
+    route = selection.requirements.route_regions
+    if not route:
+        return tenant
+    if not tenant:
+        return route
+    narrowed = tuple(r for r in tenant if r in route)
+    if not narrowed:
+        raise errors.no_eligible_model()
+    return narrowed
 
 
 def _headers(prepared: Prepared) -> dict[str, str]:
@@ -648,6 +722,7 @@ def _headers(prepared: Prepared) -> dict[str, str]:
         "x-nexus-request-id": str(prepared.request_id),
         "x-nexus-model": prepared.deployment.alias,
         "x-nexus-route-reason": prepared.decision.reason_code,
+        "x-nexus-policy-version": prepared.decision.policy_version,
     }
 
 

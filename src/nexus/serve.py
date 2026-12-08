@@ -15,6 +15,7 @@ import signal
 import socket
 import sys
 import threading
+import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
 from types import FrameType
@@ -42,10 +43,11 @@ from nexus.metering.ledger import (
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Registry
+from nexus.policy.routes_store import RouteStore
 from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter, ResponseLimits
-from nexus.routing.strategy import StaticStrategy
 from nexus.store.db import Database
+from nexus.store.decisions import DecisionReader
 from nexus.telemetry.logging import configure_logging
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.telemetry.tracing import configure_tracing
@@ -123,9 +125,11 @@ async def build_runtime(settings: Settings) -> Runtime:
         retention_cutoff=lambda: retention_cutoff(settings.usage_retention_months),
     )
     metrics.ledger_queue.set_function(lambda: ledger.queued)
+    registry = Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds)
+    routes = RouteStore(database, ttl_seconds=settings.registry_cache_ttl_seconds)
     pipeline = ChatPipeline(
-        registry=Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds),
-        strategy=StaticStrategy(),
+        registry=registry,
+        routes=routes,
         adapters={
             "openai_compatible": OpenAICompatibleAdapter(
                 strict,
@@ -168,8 +172,15 @@ async def build_runtime(settings: Settings) -> Runtime:
         metrics=metrics,
         drain=drain,
         ready=ready,
+        routes=routes,
+        decisions=DecisionReader(database),
+        visible_aliases=lambda tenant_id: _aliases(registry, tenant_id),
     )
     return Runtime(database, ledger, gateway, admin, [strict, private, plain])
+
+
+async def _aliases(registry: Registry, tenant_id: uuid.UUID) -> frozenset[str]:
+    return frozenset(await registry.deployments(tenant_id))
 
 
 class DrainingServer(uvicorn.Server):

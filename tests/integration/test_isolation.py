@@ -15,7 +15,9 @@ import pytest
 from nexus.auth.keys import Peppers, issue_key
 from nexus.metering.ledger import PostgresLedgerStore, RecordRejectedError, UsageRecord
 from nexus.policy.registry import Registry
+from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
 from nexus.store.db import Database
+from nexus.store.decisions import DecisionReader
 from tests.integration.conftest import APP_URL, Tenants
 
 pytestmark = pytest.mark.anyio
@@ -288,6 +290,7 @@ async def test_auth_lookup_returns_only_the_principal(
     assert set(columns[0].keys()) == {
         "api_key_id", "tenant_id", "project_id", "hash", "pepper_id", "key_floor",
         "tenant_floor", "allowed_regions", "allowed_models", "expires_at", "revoked_at",
+        "tenant_allowed_models",
     }  # fmt: skip
 
 
@@ -343,3 +346,101 @@ async def test_partition_maintenance_creates_ahead_and_drops_past_retention(
         async with database.no_tenant_transaction() as connection:
             await connection.fetch("SELECT * FROM nexus.maintain_partitions(12, 13)")
     await owner.fetch("SELECT * FROM nexus.maintain_partitions(12, 13)")  # restore the window
+
+
+# M3a: routes, tenant allow-lists and decision records ---------------------------------------
+ROUTE = {"strategy": "static", "candidates": ["m/a"]}
+
+
+async def test_routes_are_tenant_isolated_and_versions_immutable(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    store = RouteStore(database, ttl_seconds=0)
+    await store.create(tenants.a, "r", ROUTE, visible_aliases=frozenset(), activate=True)
+    second = await store.create(
+        tenants.a,
+        "r",
+        ROUTE | {"candidates": ["m/a", "m/b"]},
+        visible_aliases=frozenset(),
+        activate=False,
+    )
+    assert second.version == 2
+    assert [v.active for v in await store.versions(tenants.a, "r")] == [True, False]
+    assert set(await store.active(tenants.a)) == {"r"}
+    assert await store.active(tenants.b) == {}
+    with pytest.raises(RouteNotFoundError):
+        await store.versions(tenants.b, "r")
+    with pytest.raises(RouteNotFoundError):  # tenant B cannot activate tenant A's route
+        await store.activate(tenants.b, "r", 2, visible_aliases=frozenset())
+    async with database.tenant_transaction(tenants.a) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # versions are immutable
+            await connection.execute("UPDATE nexus.route SET definition = '{}' WHERE name = 'r'")
+    async with database.tenant_transaction(tenants.a) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await connection.execute("DELETE FROM nexus.route WHERE name = 'r'")
+    async with database.tenant_transaction(tenants.b) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # WITH CHECK on insert
+            await connection.execute(
+                "INSERT INTO nexus.route (tenant_id, name, version, definition) "
+                "VALUES ($1, 'x', 1, '{\"strategy\": \"static\"}')",
+                tenants.a,
+            )
+        # Cross-tenant activation rows are refused by the policy too.
+    async with database.tenant_transaction(tenants.b) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await connection.execute(
+                "INSERT INTO nexus.route_active (tenant_id, name, version) VALUES ($1, 'r', 1)",
+                tenants.a,
+            )
+    # The database refuses learned strategies even if the validation layer were bypassed.
+    with pytest.raises(asyncpg.CheckViolationError):
+        await owner.execute(
+            "INSERT INTO nexus.route (tenant_id, name, version, definition) "
+            "VALUES ($1, 'k', 1, '{\"strategy\": \"knn\"}')",
+            tenants.a,
+        )
+    await store.deactivate(tenants.a, "r")
+    assert await store.active(tenants.a) == {}
+
+
+async def test_route_name_must_not_shadow_an_alias(database: Database, tenants: Tenants) -> None:
+    store = RouteStore(database, ttl_seconds=0)
+    with pytest.raises(RouteConflictError):
+        await store.create(
+            tenants.a, "m/a", ROUTE, visible_aliases=frozenset({"m/a"}), activate=True
+        )
+
+
+async def test_tenant_allow_list_is_set_only_for_the_context_tenant(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    store = RouteStore(database, ttl_seconds=0)
+    await store.set_tenant_allowed_models(tenants.a, ("m/a",))
+    async with database.tenant_transaction(tenants.b) as connection:
+        # Tenant B's context cannot see, so cannot change, tenant A's row.
+        result = await connection.execute(
+            "UPDATE nexus.tenant SET allowed_models = '{m/b}' WHERE id = $1", tenants.a
+        )
+        assert result == "UPDATE 0"
+    _, prefix = await _seed_rows(owner, tenants.a)
+    record = await database.auth_lookup(prefix)
+    assert record is not None
+    assert record.tenant_allowed_models == ("m/a",)
+    async with database.tenant_transaction(tenants.a) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # only allowed_models is writable
+            await connection.execute("UPDATE nexus.tenant SET classification_floor = 'public'")
+    assert (
+        await owner.fetchval("SELECT allowed_models FROM nexus.tenant WHERE id = $1", tenants.b)
+        == []
+    )
+
+
+async def test_decisions_are_readable_only_by_their_tenant(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    await _seed_rows(owner, tenants.a)
+    reader = DecisionReader(database)
+    [record] = await reader.recent(tenants.a, limit=10, before=None)
+    assert await reader.get(tenants.a, uuid.UUID(record["request_id"])) is not None
+    assert await reader.get(tenants.b, uuid.UUID(record["request_id"])) is None
+    assert await reader.recent(tenants.b, limit=10, before=None) == []

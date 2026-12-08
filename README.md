@@ -7,6 +7,11 @@ Start with [docs/PROJECT_VISION.md](docs/PROJECT_VISION.md); project rules are i
 validation completion) complete. **Gate G1: FAIL** (MEASURED, see below). M1 (gateway vertical
 slice with tenancy foundations) complete: an OpenAI-compatible `chat/completions` gateway with
 static constraint routing, forced-RLS Postgres tenancy, usage ledger and graceful drain.
+M1 hardening (IPv6 SSRF reach policy, upstream size limits, streaming spans, batched streaming
+relay, partition retention) and **M3a** (deterministic constraint routing: versioned tenant
+routes with `static`/`cheapest`/`rule` strategies, tenant allow-lists, route regions,
+fail-closed selection, replayable decision records retrievable via the admin API) complete.
+Learned routing is not enabled in production.
 Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).
 

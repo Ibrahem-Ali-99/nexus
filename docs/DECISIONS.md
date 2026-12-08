@@ -86,6 +86,11 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 - **Decision:** E2 on public data (G1), then admission evals + E2 on current models (G2), both before building online learned routing (roadmap M5). MVP excludes Gemini, vision, OIDC, content logging, detector-driven classification, online judging, logistic/MF (moved to P2).
 - **Rationale:** v1 placed the decision after building online routing, and online kNN had no labels for current candidate models.
 
+### ADR-021 Versioned data-only routes; every decision record is replayable (M3a; amends ADR-019)
+- **Decision:** Routes are tenant-owned, immutable, versioned JSON definitions (`static`, `cheapest`, `rule` only; learned strategies are refused by validation and by a DB CHECK), activated per name; a route name may not shadow a model alias visible to the tenant. Routes and concrete aliases share one pure selection function (`nexus.policy.selection.select_model`) used by the gateway and by offline replay (`nexus.evaluation.replay`). Every `routing_decision` row now also stores the route and version, each considered candidate's status (eligible with rank, or the first violated constraint) and the content-free selection inputs, so any decision can be audited and replayed. The ADR-019 sampled "full" record (health snapshot, shadow decisions) remains for M4/M5.
+- **Rationale:** Auditable rejection reasons and online/offline parity need the inputs; storing them per decision avoids a separate snapshot store. Serialised size of the added fields, computed with the test fixtures (not a benchmark): ≈ 0.8 KB for 1 candidate, 1.1 KB for 2, 1.9 KB for 5, 9.8 KB for 32 (the maximum). This is below ADR-019's ≈ 2 KB/request assumption only for routes of up to about five candidates; storage is bounded by partition retention (U-18), and storing the route definition by reference (it is immutable) is the first reduction if needed.
+- **Consequences:** Decision rows grow with route size; candidate count is capped at 32. Changing selection code can change the replayed decision of old records — `replay.mismatches` reports it, which is the intended regression signal.
+
 ## Unresolved decisions
 
 | ID | Question | Options | Needed by | How to resolve |

@@ -68,6 +68,8 @@ async def database() -> AsyncIterator[Database]:
 
 
 TENANT_TABLES = (
+    "route_active",
+    "route",
     "routing_decision",
     "request_log",
     "price",

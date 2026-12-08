@@ -19,6 +19,7 @@ import pytest
 
 from nexus.api.app import create_admin_app, create_gateway_app
 from nexus.config import Settings
+from nexus.evaluation import replay
 from nexus.metering.ledger import SpillFiles
 from nexus.providers import mock
 from nexus.serve import Runtime, build_runtime
@@ -308,3 +309,81 @@ async def test_ledger_spills_while_database_is_unreachable_and_replays(
         "SELECT count(*) FROM nexus.request_log WHERE id = $1", request_id
     )
     assert count == 1
+
+
+async def test_route_lifecycle_decision_retrieval_and_replay(live: Live, tenants: Tenants) -> None:
+    """M3a end to end: versioned route via the admin API, routed request, persisted decision
+    retrieved through the admin API and replayed offline to the same choice."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    async with httpx.AsyncClient() as http:
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json={"name": "t/echo", "definition": {"strategy": "static", "candidates": ["t/echo"]}},
+        )
+        assert r.status_code == 409  # a route must not shadow a model alias
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json={"name": "chat", "definition": {"strategy": "knn", "candidates": ["t/echo"]}},
+        )
+        assert r.status_code == 422  # learned routing is not a production strategy
+        definition = {
+            "strategy": "rule",
+            "candidates": ["t/echo", "t/long"],
+            "default_model": "t/echo",
+            "rules": [{"name": "long", "when": {"min_input_tokens": 50}, "targets": ["t/long"]}],
+        }
+        r = await http.post(
+            f"{base}/routes", headers=headers, json={"name": "chat", "definition": definition}
+        )
+        assert (r.status_code, r.json()) == (201, {"name": "chat", "version": 1, "active": False})
+        client = live.sdk((await live.new_key())["key"])
+        with pytest.raises(openai.UnprocessableEntityError):  # not active yet: unknown model
+            await client.chat.completions.create(
+                model="chat", messages=[{"role": "user", "content": "x"}]
+            )
+        r = await http.post(f"{base}/routes/chat/activate", headers=headers, json={"version": 1})
+        assert r.status_code == 204
+        raw = await client.chat.completions.with_raw_response.create(
+            model="chat", messages=[{"role": "user", "content": "x" * 400}], max_tokens=1
+        )
+        assert raw.headers["x-nexus-model"] == "t/long"
+        assert raw.headers["x-nexus-route-reason"] == "rule_match"
+        assert raw.headers["x-nexus-policy-version"] == "chat@v1"
+        request_id = raw.headers["x-nexus-request-id"]
+        await live.row(request_id)  # flushed by the ledger
+        r = await http.get(f"{base}/decisions/{request_id}", headers=headers)
+        assert r.status_code == 200
+        record = r.json()
+        assert (record["route"], record["route_version"], record["chosen"]) == ("chat", 1, "t/long")
+        assert {c["model"] for c in record["candidates"]} == {"t/echo", "t/long"}
+        assert replay.mismatches(record) == []
+        # Tenant B cannot read tenant A's decision.
+        r = await http.get(
+            f"{live.admin}/admin/v1/tenants/{tenants.b}/decisions/{request_id}", headers=headers
+        )
+        assert r.status_code == 404
+        # The tenant allow-list narrows the route; with no candidate left it fails closed.
+        r = await http.put(
+            f"{base}/allowed-models", headers=headers, json={"allowed_models": ["t/429"]}
+        )
+        assert r.status_code == 204
+        with pytest.raises(openai.UnprocessableEntityError) as rejected:
+            await client.chat.completions.create(
+                model="chat", messages=[{"role": "user", "content": "x"}]
+            )
+        rejected_id = rejected.value.response.headers["x-nexus-request-id"]
+        await live.row(rejected_id)
+        r = await http.get(f"{base}/decisions?limit=1", headers=headers)
+        [latest] = r.json()["decisions"]
+        assert latest["request_id"] == rejected_id
+        assert latest["chosen"] is None
+        assert {c["status"] for c in latest["candidates"]} == {"not_allowed_for_tenant"}
+        r = await http.put(f"{base}/allowed-models", headers=headers, json={"allowed_models": []})
+        assert r.status_code == 422  # an empty list must be explicit (unrestricted=true)
+        r = await http.put(f"{base}/allowed-models", headers=headers, json={"unrestricted": True})
+        assert r.status_code == 204
+        r = await http.get(f"{base}/routes/chat", headers=headers)
+        assert [v["active"] for v in r.json()["versions"]] == [True]

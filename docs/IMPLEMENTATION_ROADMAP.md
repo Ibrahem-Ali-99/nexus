@@ -83,6 +83,7 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 - Online/offline parity test (same inputs → same decision in gateway and `nexus-eval`).
 
 **Acceptance:** property tests "no egress below classification/outside region" pass at every call site.
+- **M3a outcome (2026-12-08):** done; see "M3a implementation" below for scope and the acceptance evidence.
 
 ### M3b — Admission evals and reference workload (after G1)
 - EV-8 admission-eval CLI: frozen workload × candidate models, **cost estimate + explicit owner approval before any paid run**; responses cached and versioned.
@@ -131,6 +132,42 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 5. Gemini adapter, vision, Anthropic ingress, Responses API (U-16).
 6. Next.js console (U-04).
 7. Helm chart, Terraform (validate/plan only), load tests on temporary infrastructure **with explicit approval and budget**, public benchmark report.
+
+### M3a implementation (2026-12-08)
+
+**Scope delivered** (requirement IDs in brackets):
+- One pure selection function, `nexus.policy.selection.select_model`, for routes and concrete aliases. It applies the hard-constraint filter: tenant allow-list, key allow-list, privacy tier, tenant regions, route regions, capabilities, context window and price [RT-3a, TN-2, TN-6]. A deterministic strategy then orders only the eligible candidates [RT-1]. A choice outside the eligible set fails closed with 422 [ADR-013].
+- Strategies:
+  - `static`: first eligible candidate in declared order;
+  - `cheapest`: lowest estimated request cost, ties broken by preferred region then declared order;
+  - `rule`: first matching rule with an eligible target, else `default_model`, else fail closed.
+
+  Rules can condition on input tokens, capability and classification. Preferences are soft (`prefer_regions`, `assumed_output_tokens`) [RT-2].
+- Versioned, immutable, data-only routes per tenant with activation (`route`, `route_active`, migration 0003, forced RLS). A route name may not shadow a visible alias. Learned strategies are refused by validation and by a DB CHECK [RT-1, RT-9 precursor].
+- Every decision record holds:
+  - the route and version;
+  - each candidate's status (eligible with rank, or the first violated constraint);
+  - a content-free input snapshot [RT-4, ADR-021].
+
+  Records are retrievable through the admin API (`GET /admin/v1/tenants/{t}/decisions/{request_id}` and a recent list). Offline replay (`nexus.evaluation.replay`) re-derives a stored decision [online/offline parity].
+- Coarse response headers: `x-nexus-model`, `x-nexus-route-reason`, `x-nexus-policy-version`. Detailed reasons appear only in decision records.
+- The egress permit re-checks tier and the tenant regions narrowed by the route regions; an empty intersection fails closed [TN-7].
+- Admin endpoints manage routes (create version, activate, deactivate, list versions) and the tenant allow-list. This is a minimal management plane needed to exercise M3a; the authorisation matrix and per-tenant admin roles remain M6.
+
+**Acceptance evidence:**
+- Property tests: Hypothesis, 1,500 examples, across random registries, requirements, route policies and requested aliases. They show that the chosen model always satisfies every hard constraint, restated independently of the filter. They also show that every considered candidate is either eligible or carries a reason, and that selection fails closed when nothing is eligible. M3a has one call site carrying tenant content (inference); the gateway's adversarial test shows that a rogue strategy cannot bypass the filter.
+- Parity: a property test (800 examples) shows that replaying the JSON-round-tripped snapshot gives the identical decision and exclusions. Integration tests replay records read back through the admin API.
+- Isolation: tests run as `nexus_app` through PgBouncer and cover:
+  - routes, activation, the tenant allow-list and decisions are invisible and unwritable across tenants;
+  - versions cannot be updated or deleted;
+  - the DB refuses `knn`.
+- End to end: a test through the OpenAI SDK covers:
+  - a route created via the admin API, then activated;
+  - a routed request with headers;
+  - the persisted decision retrieved and replayed;
+  - the tenant allow-list narrowing to fail-closed.
+
+**Not in M3a (by design):** fallbacks, retries, budgets and circuit state (M4); shadow mode and sampled full records with health snapshots (M5/M7); learned routing (disabled; gate G1 failed).
 
 ## 4. Definition of done (every milestone)
 - Acceptance criteria demonstrated by automated tests or reproducible scripts.

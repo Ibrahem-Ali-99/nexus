@@ -177,19 +177,65 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
 - **Superuser schema owner in Compose.** The local stack migrates as the Postgres superuser, so
   `auth_lookup` (SECURITY DEFINER) runs as a superuser. `migrate` warns; production must use a
   dedicated non-superuser owner with `BYPASSRLS`.
-- **Partition maintenance.** Monthly partitions exist one month back and twelve ahead; there is
-  no default partition and no scheduled job yet. Rows for a missing month stay spilled on disk
-  until the partition exists. The partition/retention job is a required operational follow-up.
+- **Partition maintenance.** *Resolved in M1 hardening:* `nexus.maintain_partitions` and
+  `python -m nexus.store.maintain` create partitions ahead and drop expired ones; it still has to
+  be **scheduled** by the operator (cron/systemd/Kubernetes CronJob). There is no default
+  partition; rows for a missing month stay spilled on disk until the partition exists.
 - **No rate, concurrency or budget limits** (M4). One tenant can occupy the shared upstream
-  connection pool; the pool wait equals the read timeout.
-- **SSRF residuals.** NAT64/6to4/IPv4-compatible IPv6 encodings are not unwrapped;
-  `allow_private_network` is per deployment, not per CIDR; it is operator-only (tenant rows are
-  refused by a CHECK constraint).
-- **Upstream responses** are not size-capped and are passed through with provider fields (e.g.
-  the upstream `model` name). Passthrough `service_tier`/`prompt_cache_key` can change provider
-  billing or caching without NEXUS metering it.
+  connection pool; the pool wait is now bounded by the connect timeout (M1 hardening).
+- **SSRF residuals.** *Narrowed in M1 hardening:* IPv4 embedded in IPv6 (mapped, compatible,
+  NAT64 `64:ff9b::/96`, 6to4, Teredo) is unwrapped and checked, and public egress accepts only
+  global unicast IPv6 (`2000::/3`). Remaining: `allow_private_network` is per deployment, not
+  per CIDR (operator-only; tenant rows are refused by a CHECK constraint); the local-use NAT64
+  prefix `64:ff9b:1::/48` is always refused rather than unwrapped.
+- **Upstream responses.** *Size-capped in M1 hardening* (non-streaming body, one SSE line and a
+  whole stream; defaults 8 MiB / 1 MiB / 64 MiB, configurable). Responses are still passed
+  through with provider fields (e.g. the upstream `model` name), and passthrough
+  `service_tier`/`prompt_cache_key` can change provider billing or caching without NEXUS
+  metering it.
 - **Admin surface.** The dev bootstrap token is single-use but does not expire; `/metrics` and the
   admin OpenAPI document need no credential (admin port binds to loopback by default).
 - **Unauthenticated readiness** runs a database ping per request; failed key lookups are not
   negatively cached.
-- **Streaming requests have no trace span** yet (non-streaming requests do).
+- **Streaming requests have no trace span** yet (non-streaming requests do). *Resolved in M1
+  hardening:* every stream has a content-free span (model, deployment, status, token counts,
+  TTFT) ended when the stream finishes, and the ledger `trace_id` comes from it.
+
+### M3a constraint routing (2026-12-08)
+
+- **What M3a enforces.** Routes and concrete aliases go through one pure selection function
+  (`nexus.policy.selection.select_model`): tenant allow-list, key allow-list, privacy tier,
+  tenant regions, route regions, capabilities, context window and price are checked for every
+  candidate; the strategy only orders eligible candidates; a choice outside the eligible set is
+  refused (`IneligibleChoiceError` → 503, an internal fault) and tested adversarially. An active
+  route whose stored definition no longer parses also fails closed (503), and a concrete alias
+  always wins over a same-named route. The egress permit re-checks
+  tier and the tenant regions narrowed by the route's regions, failing closed on an empty
+  intersection. Learned strategies cannot be stored (validation and a DB CHECK).
+- **Single call site today.** M3a has one egress path carrying tenant content (inference).
+  There are no fallbacks, embeddings, judges or detectors online yet; each must reuse
+  `select_model`/`EgressPermit` when it arrives (M4/M5), and the property suite must be extended
+  to it.
+- **Route and allow-list changes propagate by TTL.** The writing replica invalidates its route
+  and principal caches at once; other replicas see a new route version or a narrowed tenant
+  allow-list after the registry-cache TTL (default 30 s, max 60 s) or the auth-cache TTL
+  (default 10 s) respectively, until pub/sub invalidation arrives. Narrowing is therefore not
+  instantaneous across replicas.
+- **Decision records include selection inputs.** They hold names, tiers, regions, limits,
+  capabilities, prices and token estimates — no content and no endpoints — and are readable
+  only through the tenant's RLS context (admin API). Route names and rule names are
+  tenant-chosen strings shown in the `x-nexus-policy-version` header to the tenant's own
+  callers; do not put sensitive information in them.
+- **No per-route authorisation.** Any key of a tenant may use any active route of that tenant;
+  key and tenant allow-lists still apply to the route's candidates. The admin API has a single
+  operator credential (no per-tenant admin roles yet; M6).
+- **Admin writes use the gateway's database role.** Route and allow-list writes run as the
+  application role under tenant RLS; a separate, more narrowly privileged admin role is deferred
+  (limitation; tracked with the M6 admin work).
+- **Empty tenant allow-list means unrestricted**, so the admin API only accepts it as an
+  explicit `{"unrestricted": true}`; `{"allowed_models": []}` is rejected (422). Changes are
+  logged (tenant and count, never names of other tenants).
+- **Parity scope.** Online/offline parity covers selection (choice, reason, policy version,
+  exclusions, ranking); it does not replay egress, provider behaviour or metering.
+- **Route definitions are stored canonically and inline** in each decision record; storage by
+  reference to the immutable route version is deferred (ADR-021).

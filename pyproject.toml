@@ -107,7 +107,7 @@ include_external_packages = true
 name = "routing is I/O-free and independent of evaluation, embedding and configuration (ARCHITECTURE section 3)"
 type = "forbidden"
 source_modules = ["nexus.routing"]
-forbidden_modules = ["nexus.evaluation", "nexus.embedding", "nexus.config", "pydantic_settings"]
+forbidden_modules = ["nexus.evaluation", "nexus.embedding", "nexus.config", "pydantic_settings", "nexus.store", "nexus.policy", "nexus.providers", "asyncpg", "httpx"]
 
 [[tool.importlinter.contracts]]
 name = "evaluation may use routing, never the reverse"
@@ -131,6 +131,12 @@ name = "providers do not depend on routing or policy (the egress check uses nexu
 type = "forbidden"
 source_modules = ["nexus.providers"]
 forbidden_modules = ["nexus.routing", "nexus.policy", "nexus.pipeline", "nexus.api", "nexus.store"]
+
+[[tool.importlinter.contracts]]
+name = "selection and the constraint filter are I/O-free (shared with offline replay)"
+type = "forbidden"
+source_modules = ["nexus.policy.selection", "nexus.policy.constraints", "nexus.policy.model"]
+forbidden_modules = ["nexus.store", "nexus.policy.registry", "nexus.policy.routes_store", "asyncpg", "httpx"]
 
 [[tool.importlinter.contracts]]
 name = "policy does not depend on providers"

@@ -2,7 +2,7 @@
 
 The gateway depends only on :class:`RoutingStrategy`; strategies are interchangeable and the
 learned router (``knn``, gated by G1, currently not adopted) would be one more implementation.
-M1 ships ``static`` (concrete aliases); ``cheapest`` and ``rule`` arrive with routes in M3a.
+``static`` serves concrete aliases; routes (``nexus.routing.routes``) add ``cheapest`` and ``rule``.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ class Candidate:
     name: str
     input_price_per_mtok: float
     output_price_per_mtok: float
+    region: str = ""
 
 
 @dataclass(frozen=True)

@@ -54,6 +54,7 @@ class KeyRecord:
     allowed_models: tuple[str, ...]
     expires_at: datetime | None
     revoked_at: datetime | None
+    tenant_allowed_models: tuple[str, ...] = ()
 
 
 class Database:
@@ -109,6 +110,7 @@ class Database:
             allowed_models=tuple(row["allowed_models"]),
             expires_at=row["expires_at"],
             revoked_at=row["revoked_at"],
+            tenant_allowed_models=tuple(row["tenant_allowed_models"]),
         )
 
     async def ping(self) -> bool:

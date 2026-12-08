@@ -7,6 +7,7 @@ in-memory fakes here; the database paths are covered by tests/integration.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import socket
 import time
@@ -28,14 +29,18 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from nexus.api.app import GatewayServices, create_gateway_app
 from nexus.auth.keys import Peppers, issue_key
 from nexus.auth.principal import Authenticator
-from nexus.metering.ledger import UsageRecord
+from nexus.evaluation import replay
+from nexus.metering.ledger import DecisionRecord, UsageRecord
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
-from nexus.policy.registry import Deployment, Price
+from nexus.policy import selection
+from nexus.policy.model import Deployment, Price
+from nexus.policy.routes_store import ActiveRoute
 from nexus.providers import mock
 from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter
-from nexus.routing.strategy import StaticStrategy
+from nexus.routing.routes import RoutePolicy, parse_policy
+from nexus.routing.strategy import Decision
 from nexus.store.db import KeyRecord, StoreUnavailableError
 from nexus.telemetry import tracing
 from nexus.telemetry.metrics import GatewayMetrics
@@ -116,6 +121,20 @@ class FakeRegistry:
 
 
 @dataclass
+class FakeRoutes:
+    items: dict[str, ActiveRoute] = field(default_factory=dict)
+
+    async def active(self, tenant_id: uuid.UUID) -> dict[str, ActiveRoute]:
+        assert tenant_id == TENANT
+        return self.items
+
+    def put(self, name: str, version: int, definition: dict[str, object]) -> None:
+        self.items[name] = ActiveRoute(
+            name, version, definition, parse_policy(name, version, definition)
+        )
+
+
+@dataclass
 class Sink:
     records: list[UsageRecord] = field(default_factory=list)
 
@@ -132,6 +151,7 @@ class Stack:
     drain: Drain
     registry: FakeRegistry
     metrics: GatewayMetrics
+    routes: FakeRoutes
     lookup_fail: list[bool]
 
     def headers(self) -> dict[str, str]:
@@ -185,6 +205,7 @@ async def stack() -> AsyncIterator[Stack]:
     items["mock/public"] = deployment("mock/public", "mock-echo", privacy_tier=PrivacyTier.PUBLIC)
     items["mock/secret"] = deployment("mock/secret", "mock-echo", api_key_env="NEXUS_TEST_UNSET")
     registry = FakeRegistry(items)
+    routes = FakeRoutes()
 
     peppers = Peppers({1: b"p" * 32}, 1)
     issued = issue_key("test", peppers)
@@ -218,7 +239,7 @@ async def stack() -> AsyncIterator[Stack]:
     sink, metrics, drain = Sink(), GatewayMetrics(), Drain()
     pipeline = ChatPipeline(
         registry=registry,
-        strategy=StaticStrategy(),
+        routes=routes,
         adapters={"openai_compatible": OpenAICompatibleAdapter(*clients)},
         ledger=sink,
         metrics=metrics,
@@ -251,6 +272,7 @@ async def stack() -> AsyncIterator[Stack]:
             registry=registry,
             metrics=metrics,
             lookup_fail=lookup_fail,
+            routes=routes,
         )
     finally:
         gateway_server.should_exit = True
@@ -627,3 +649,116 @@ async def test_requests_get_content_free_spans_linked_to_the_ledger(
     assert record.trace_id == format(span.context.trace_id, "032x")
     assert sentinel not in json.dumps({k: str(v) for k, v in attributes.items()})
     assert "tok0" not in json.dumps({k: str(v) for k, v in attributes.items()})
+
+
+# M3a: routes, decision records, fail-closed selection ----------------------------------------
+async def _post(stack: Stack, body: dict[str, object]) -> httpx.Response:
+    async with httpx.AsyncClient() as client:
+        return await client.post(
+            f"{stack.url}/v1/chat/completions", headers=stack.headers(), json=body
+        )
+
+
+async def test_cheapest_route_picks_the_cheapest_eligible_candidate(stack: Stack) -> None:
+    cheap = dataclasses.replace(
+        stack.registry.items["mock/echo"],
+        alias="mock/cheap",
+        price=Price(Decimal("0.1"), Decimal("0.2")),
+    )
+    stack.registry.items["mock/cheap"] = cheap
+    stack.routes.put(
+        "support", 3, {"strategy": "cheapest", "candidates": ["mock/echo", "mock/cheap"]}
+    )
+    r = await _post(stack, _body("support", max_tokens=2))
+    assert r.status_code == 200
+    assert r.headers["x-nexus-model"] == "mock/cheap"
+    assert r.headers["x-nexus-route-reason"] == "cheapest"
+    assert r.headers["x-nexus-policy-version"] == "support@v3"
+    assert stack.observed.bodies[-1]["model"] == "mock-echo"
+    [record] = await stack.wait_records(1)
+    decision = record.decision
+    assert decision is not None
+    assert (decision.route, decision.route_version, decision.chosen) == ("support", 3, "mock/cheap")
+    assert decision.candidates == [
+        {"model": "mock/echo", "status": "eligible", "rank": 2},
+        {"model": "mock/cheap", "status": "eligible", "rank": 1},
+    ]
+    assert replay.mismatches(_stored(decision)) == []
+
+
+async def test_route_with_no_eligible_candidate_fails_closed_with_reasons(stack: Stack) -> None:
+    stack.routes.put(
+        "private",
+        1,
+        {"strategy": "rule", "candidates": ["mock/public", "nope"], "default_model": "mock/public"},
+    )
+    r = await _post(stack, _body("private", nexus={"classification": "zdr"}))
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "no_eligible_model"
+    assert "privacy_tier" not in r.text  # detailed reasons stay in the decision record
+    assert not stack.observed.bodies  # nothing left the gateway
+    [record] = await stack.wait_records(1)
+    assert record.decision is not None
+    assert record.decision.candidates == [
+        {"model": "mock/public", "status": "privacy_tier"},
+        {"model": "nope", "status": "unknown_model"},
+    ]
+    assert replay.mismatches(_stored(record.decision)) == []
+
+
+async def test_route_regions_narrow_and_tenant_allow_list_applies(stack: Stack) -> None:
+    stack.routes.put(
+        "eu", 1, {"strategy": "static", "candidates": ["mock/echo"], "allowed_regions": ["eu"]}
+    )
+    r = await _post(stack, _body("eu"))
+    assert r.status_code == 422
+    [record] = await stack.wait_records(1)
+    assert record.decision is not None
+    assert record.decision.candidates == [{"model": "mock/echo", "status": "route_region"}]
+
+
+async def test_a_strategy_choosing_an_ineligible_model_fails_closed(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adversarial: a faulty strategy must not be able to bypass the hard-constraint filter."""
+
+    def rogue(policy: RoutePolicy, features: object, eligible: object) -> Decision:
+        return Decision("static", policy.policy_version, "mock/public", "static", ())
+
+    monkeypatch.setattr(selection, "decide_route", rogue)
+    stack.routes.put("r", 1, {"strategy": "static", "candidates": ["mock/public"]})
+    r = await _post(stack, _body("r", nexus={"classification": "restricted"}))
+    assert r.status_code == 503  # an internal fault, not the caller's error
+    assert r.json()["error"]["code"] == "service_unavailable"
+    assert not stack.observed.bodies
+
+
+async def test_an_unparseable_active_route_fails_closed(stack: Stack) -> None:
+    stack.routes.items["broken"] = ActiveRoute("broken", 1, {"strategy": "?"}, None, "bad")
+    r = await _post(stack, _body("broken"))
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "service_unavailable"
+    assert not stack.observed.bodies
+
+
+async def test_a_concrete_alias_wins_over_a_same_named_route(stack: Stack) -> None:
+    stack.routes.put("mock/echo", 1, {"strategy": "static", "candidates": ["mock/public"]})
+    r = await _post(stack, _body("mock/echo", max_tokens=2))
+    assert r.status_code == 200
+    assert r.headers["x-nexus-model"] == "mock/echo"
+
+
+def _stored(decision: DecisionRecord) -> dict[str, object]:
+    """The decision as the ledger persists it (JSON round trip of the jsonb columns)."""
+    return json.loads(
+        json.dumps(
+            {
+                "chosen": decision.chosen,
+                "reason_code": decision.reason_code,
+                "strategy": decision.strategy,
+                "policy_version": decision.policy_version,
+                "candidates": decision.candidates,
+                "inputs": decision.inputs,
+            }
+        )
+    )

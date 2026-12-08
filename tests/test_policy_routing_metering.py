@@ -32,7 +32,7 @@ from nexus.pipeline.errors import GatewayError
 from nexus.pipeline.request import parse_chat_request, recordable_model
 from nexus.policy.classification import effective_classification
 from nexus.policy.constraints import Exclusion, Requirements, exclusion, filter_candidates
-from nexus.policy.registry import Deployment, Price
+from nexus.policy.model import Deployment, Price
 from nexus.routing.strategy import Candidate, RoutingRequest, RoutingStrategy, StaticStrategy
 from nexus.store.migrate import scram_sha256_verifier
 from nexus.tiers import PrivacyTier
