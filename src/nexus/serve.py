@@ -33,12 +33,17 @@ from nexus.auth.admin import AdminAuthenticator, KeyService
 from nexus.auth.keys import Peppers
 from nexus.auth.principal import Authenticator
 from nexus.config import Settings, get_settings
-from nexus.metering.ledger import LedgerWriter, PostgresLedgerStore, SpillFiles
+from nexus.metering.ledger import (
+    LedgerWriter,
+    PostgresLedgerStore,
+    SpillFiles,
+    retention_cutoff,
+)
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Registry
-from nexus.providers.egress import guarded_client
-from nexus.providers.openai_compatible import OpenAICompatibleAdapter
+from nexus.providers.egress import Reach, guarded_client
+from nexus.providers.openai_compatible import OpenAICompatibleAdapter, ResponseLimits
 from nexus.routing.strategy import StaticStrategy
 from nexus.store.db import Database
 from nexus.telemetry.logging import configure_logging
@@ -98,17 +103,14 @@ async def build_runtime(settings: Settings) -> Runtime:
         env=settings.env.value,
         ttl_seconds=settings.auth_cache_ttl_seconds,
     )
-    strict = guarded_client(
-        allow_private=False,
-        connect_timeout=settings.upstream_connect_timeout_seconds,
-        read_timeout=settings.upstream_read_timeout_seconds,
-        max_connections=settings.upstream_max_connections,
-    )
-    private = guarded_client(
-        allow_private=True,
-        connect_timeout=settings.upstream_connect_timeout_seconds,
-        read_timeout=settings.upstream_read_timeout_seconds,
-        max_connections=settings.upstream_max_connections,
+    strict, private, plain = (
+        guarded_client(
+            reach=reach,
+            connect_timeout=settings.upstream_connect_timeout_seconds,
+            read_timeout=settings.upstream_read_timeout_seconds,
+            max_connections=settings.upstream_max_connections,
+        )
+        for reach in (Reach.PUBLIC, Reach.PRIVATE, Reach.PRIVATE_ONLY)
     )
     ledger = LedgerWriter(
         PostgresLedgerStore(database.tenant_transaction),
@@ -118,12 +120,24 @@ async def build_runtime(settings: Settings) -> Runtime:
         on_spill=metrics.ledger_spilled.inc,
         on_dead_letter=metrics.ledger_dead_lettered.inc,
         on_lost=metrics.ledger_lost.inc,
+        retention_cutoff=lambda: retention_cutoff(settings.usage_retention_months),
     )
     metrics.ledger_queue.set_function(lambda: ledger.queued)
     pipeline = ChatPipeline(
         registry=Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds),
         strategy=StaticStrategy(),
-        adapters={"openai_compatible": OpenAICompatibleAdapter(strict, private)},
+        adapters={
+            "openai_compatible": OpenAICompatibleAdapter(
+                strict,
+                private,
+                plain,
+                limits=ResponseLimits(
+                    max_body_bytes=settings.upstream_max_response_bytes,
+                    max_event_bytes=settings.upstream_max_event_bytes,
+                    max_stream_bytes=settings.upstream_max_stream_bytes,
+                ),
+            )
+        },
         ledger=ledger,
         metrics=metrics,
         drain=drain,
@@ -155,7 +169,7 @@ async def build_runtime(settings: Settings) -> Runtime:
         drain=drain,
         ready=ready,
     )
-    return Runtime(database, ledger, gateway, admin, [strict, private])
+    return Runtime(database, ledger, gateway, admin, [strict, private, plain])
 
 
 class DrainingServer(uvicorn.Server):

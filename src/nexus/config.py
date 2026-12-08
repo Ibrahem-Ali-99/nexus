@@ -72,6 +72,13 @@ class Settings(BaseSettings):
     upstream_read_timeout_seconds: float = Field(default=300.0, gt=0.0)
     # Per egress client; bounds concurrent upstream connections (NF-3 needs >= 500 streams).
     upstream_max_connections: int = Field(default=1000, ge=1)
+    # Untrusted upstream responses are bounded (SECURITY section 3.2).
+    upstream_max_response_bytes: int = Field(default=8 * 1024 * 1024, ge=1024)
+    upstream_max_event_bytes: int = Field(default=1024 * 1024, ge=1024)
+    upstream_max_stream_bytes: int = Field(default=64 * 1024 * 1024, ge=1024)
+    # Partition maintenance and usage retention (13 months is a TARGET default, U-18).
+    partition_months_ahead: int = Field(default=12, ge=1, le=60)
+    usage_retention_months: int = Field(default=13, ge=1)
 
     @field_validator("log_level")
     @classmethod

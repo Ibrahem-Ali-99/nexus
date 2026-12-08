@@ -19,6 +19,9 @@ import anyio
 import httpx
 import pytest
 import uvicorn
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from prometheus_client import generate_latest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -30,10 +33,11 @@ from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Deployment, Price
 from nexus.providers import mock
-from nexus.providers.egress import guarded_client
+from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter
 from nexus.routing.strategy import StaticStrategy
 from nexus.store.db import KeyRecord, StoreUnavailableError
+from nexus.telemetry import tracing
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
 
@@ -207,8 +211,9 @@ async def stack() -> AsyncIterator[Stack]:
         )
 
     clients = [
-        guarded_client(allow_private=False, connect_timeout=2, read_timeout=10),
-        guarded_client(allow_private=True, connect_timeout=2, read_timeout=10),
+        guarded_client(reach=Reach.PUBLIC, connect_timeout=2, read_timeout=10),
+        guarded_client(reach=Reach.PRIVATE, connect_timeout=2, read_timeout=10),
+        guarded_client(reach=Reach.PRIVATE_ONLY, connect_timeout=2, read_timeout=10),
     ]
     sink, metrics, drain = Sink(), GatewayMetrics(), Drain()
     pipeline = ChatPipeline(
@@ -594,3 +599,31 @@ async def test_empty_upstream_usage_is_estimated_not_billed_as_zero(stack: Stack
     [record] = await stack.wait_records(1)
     assert record.usage_estimated
     assert record.out_tokens > 0
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_requests_get_content_free_spans_linked_to_the_ledger(
+    stack: Stack, stream: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(tracing, "tracer", lambda: provider.get_tracer("test"))
+    sentinel = "SENTINEL-PROMPT-7f3a"
+    body = {"model": "mock/echo", "messages": [{"role": "user", "content": sentinel}]}
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            f"{stack.url}/v1/chat/completions",
+            headers=stack.headers(),
+            json=body | {"stream": stream},
+        )
+    assert r.status_code == 200
+    [record] = await stack.wait_records(1)
+    [span] = exporter.get_finished_spans()  # ended, exactly once
+    attributes = dict(span.attributes or {})
+    assert span.name == "nexus.chat"
+    assert attributes["nexus.status"] == "ok"
+    assert attributes[tracing.GEN_AI_OUTPUT_TOKENS] == record.out_tokens
+    assert record.trace_id == format(span.context.trace_id, "032x")
+    assert sentinel not in json.dumps({k: str(v) for k, v in attributes.items()})
+    assert "tok0" not in json.dumps({k: str(v) for k, v in attributes.items()})

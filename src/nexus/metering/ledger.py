@@ -23,7 +23,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
@@ -185,6 +185,7 @@ class LedgerWriter:
         on_dead_letter: Callable[[int], None] | None = None,
         on_lost: Callable[[int], None] | None = None,
         replay_interval: float = 30.0,
+        retention_cutoff: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._spill = spill
@@ -195,6 +196,9 @@ class LedgerWriter:
         self._on_dead_letter = on_dead_letter
         self._on_lost = on_lost
         self._dead_letter = SpillFiles(spill.directory / "dead-letter")
+        # Rows older than the retention window have no partition and must not be kept
+        # retrying; they are dead-lettered (kept on disk, counted), never silently dropped.
+        self._retention_cutoff = retention_cutoff
         self._replay_interval = replay_interval
         self._task: asyncio.Task[None] | None = None
         self._stopping = asyncio.Event()
@@ -265,6 +269,15 @@ class LedgerWriter:
         Rejected rows are dead-lettered, not returned. Rows written before a transient failure
         may be returned too; replaying them is harmless (``ON CONFLICT DO NOTHING``).
         """
+        if self._retention_cutoff is not None:
+            cutoff = self._retention_cutoff()
+            expired = [r for r in records if r.ts < cutoff]
+            if expired:
+                for record in expired:
+                    self._dead_letter_record(record, RecordRejectedError("past_retention"))
+                records = [r for r in records if r.ts >= cutoff]
+                if not records:
+                    return []
         try:
             await self._store.write(tenant_id, records)
         except RecordRejectedError:
@@ -376,3 +389,11 @@ def is_permanent(error: BaseException) -> bool:
     if isinstance(error, asyncpg.IntegrityConstraintViolationError):
         return getattr(error, "constraint_name", None) is not None
     return False
+
+
+def retention_cutoff(retention_months: int, *, now: datetime | None = None) -> datetime:
+    """Start of the oldest retained month: the first day of the current UTC month minus
+    ``retention_months`` months (the same rule as ``nexus.maintain_partitions``)."""
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    months = current.year * 12 + (current.month - 1) - retention_months
+    return datetime(months // 12, months % 12 + 1, 1, tzinfo=UTC)

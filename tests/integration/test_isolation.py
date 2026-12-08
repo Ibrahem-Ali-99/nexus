@@ -195,7 +195,7 @@ async def test_app_role_has_no_privileges_on_any_partition(owner: asyncpg.Connec
         "JOIN pg_class AS c ON c.oid = i.inhrelid "
         "WHERE i.inhparent IN ('nexus.request_log'::regclass, 'nexus.routing_decision'::regclass)"
     )
-    assert len(partitions) >= 2 * 14  # one month back plus a year ahead, for both tables
+    assert len(partitions) >= 2 * 13  # the current month plus a year ahead, for both tables
     for row in partitions:
         granted = await owner.fetchval(
             "SELECT has_table_privilege('nexus_app', $1, 'SELECT,INSERT,UPDATE,DELETE')",
@@ -307,3 +307,39 @@ async def test_registry_shows_global_and_own_deployments_only(
     assert f"private/{tenants.a}" in visible
     assert f"private/{tenants.b}" not in visible
     assert "mock/echo" in visible  # global seed rows
+
+
+async def test_partition_maintenance_creates_ahead_and_drops_past_retention(
+    owner: asyncpg.Connection, database: Database
+) -> None:
+    # An old month with a row in it, as if left from years ago.
+    await owner.execute(
+        "CREATE TABLE IF NOT EXISTS nexus.request_log_200001 PARTITION OF nexus.request_log "
+        "FOR VALUES FROM ('2000-01-01 00:00+00') TO ('2000-02-01 00:00+00')"
+    )
+    actions = await owner.fetch("SELECT * FROM nexus.maintain_partitions(14, 13)")
+    dropped = {r["partition_name"] for r in actions if r["action"] == "dropped"}
+    assert "request_log_200001" in dropped
+    assert await owner.fetchval("SELECT to_regclass('nexus.request_log_200001')") is None
+    # Current month and the months ahead exist; running again is a no-op.
+    ahead = await owner.fetchval(
+        "SELECT count(*) FROM pg_inherits WHERE inhparent = 'nexus.request_log'::regclass "
+        "AND pg_get_expr((SELECT relpartbound FROM pg_class WHERE oid = inhrelid), inhrelid) "
+        "LIKE '%' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC') "
+        "+ interval '14 months', 'YYYY-MM') || '%'"
+    )
+    assert ahead >= 1
+    assert await owner.fetch("SELECT * FROM nexus.maintain_partitions(14, 13)") == []
+    # The current month is never dropped, whatever the retention.
+    current = await owner.fetchval(
+        "SELECT 'request_log_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMM')"
+    )
+    await owner.fetch("SELECT * FROM nexus.maintain_partitions(1, 1)")
+    assert await owner.fetchval("SELECT to_regclass('nexus.' || $1::text)", current) is not None
+    with pytest.raises(asyncpg.RaiseError):
+        await owner.fetch("SELECT * FROM nexus.maintain_partitions(12, 0)")
+    # The request-serving role can neither run it nor reach the new partitions directly.
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        async with database.no_tenant_transaction() as connection:
+            await connection.fetch("SELECT * FROM nexus.maintain_partitions(12, 13)")
+    await owner.fetch("SELECT * FROM nexus.maintain_partitions(12, 13)")  # restore the window

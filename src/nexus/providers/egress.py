@@ -7,6 +7,13 @@
   to a validated IP (no second resolution, so DNS rebinding cannot swap the address); TLS still
   uses the original hostname for SNI and certificate checks.
 * The client never follows redirects and ignores proxy environment variables.
+
+Address policy (:func:`address_allowed`): IPv4 addresses embedded in IPv6 (mapped, compatible,
+NAT64, 6to4, Teredo) are unwrapped and checked as IPv4; link-local, metadata, multicast,
+reserved and unspecified ranges are refused in every mode. :class:`Reach` decides the rest:
+public deployments reach only global unicast addresses; operator-approved private deployments
+may also reach private ranges; plain-http deployments reach **only** non-global addresses, so
+plaintext can never leave the private network.
 """
 
 from __future__ import annotations
@@ -16,6 +23,7 @@ import socket
 import ssl
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -26,10 +34,36 @@ import httpx
 
 from nexus.tiers import PrivacyTier, egress_allowed
 
-# Always refused, even for operator-allow-listed private deployments.
+# Always refused, even for operator-allow-listed private deployments. Link-local covers the
+# common cloud metadata endpoints (169.254.169.254, ECS 169.254.170.2); the rest are listed.
+ALWAYS_BLOCKED_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "169.254.0.0/16",  # IPv4 link-local, cloud metadata
+        "fe80::/10",  # IPv6 link-local
+        "fd00:ec2::254/128",  # AWS IMDS over IPv6
+        "100.100.100.200/32",  # Alibaba Cloud metadata
+        "0.0.0.0/8",  # "this network"
+        "240.0.0.0/4",  # reserved, incl. broadcast
+        "64:ff9b:1::/48",  # local-use NAT64: embedding position is site-specific
+    )
+)
 METADATA_ADDRESSES = frozenset(
     {ipaddress.ip_address("169.254.169.254"), ipaddress.ip_address("fd00:ec2::254")}
 )
+NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
+
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+class Reach(StrEnum):
+    """Which addresses one egress client may connect to."""
+
+    PUBLIC = "public"  # global unicast only (default for every deployment)
+    PRIVATE = "private"  # global or private (operator-approved deployments, TLS)
+    PRIVATE_ONLY = "private_only"  # non-global only (operator-approved plain-http deployments)
 
 
 class EgressDeniedError(Exception):
@@ -70,24 +104,61 @@ class EgressPermit:
             raise EgressDeniedError(msg)
 
 
-def address_allowed(
-    address: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private: bool
-) -> bool:
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    if address in METADATA_ADDRESSES or address.is_unspecified or address.is_multicast:
-        return False
-    if allow_private:
-        return True
+def embedded_ipv4(address: ipaddress.IPv6Address) -> tuple[ipaddress.IPv4Address, ...]:
+    """IPv4 addresses an IPv6 address carries (and may be translated or tunnelled to)."""
+    if address.ipv4_mapped is not None:
+        return (address.ipv4_mapped,)
+    if address in NAT64_WELL_KNOWN or (address in IPV4_COMPATIBLE and int(address) > 1):
+        return (ipaddress.IPv4Address(int(address) & 0xFFFFFFFF),)
+    if address.sixtofour is not None:
+        return (address.sixtofour,)
+    if address.teredo is not None:
+        server, client = address.teredo
+        return (server, client)
+    return ()
+
+
+def _blocked_always(address: IPAddress) -> bool:
+    return (
+        address.is_unspecified
+        or address.is_multicast
+        or (address.is_reserved and isinstance(address, ipaddress.IPv4Address))
+        or any(address.version == n.version and address in n for n in ALWAYS_BLOCKED_NETWORKS)
+    )
+
+
+def _is_global(address: IPAddress) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        return address.is_global and address in GLOBAL_UNICAST_V6
     return address.is_global
+
+
+def address_allowed(
+    address: IPAddress, *, allow_private: bool | None = None, reach: Reach | None = None
+) -> bool:
+    """Whether a client of ``reach`` may connect to ``address`` (see the module docstring)."""
+    if reach is None:
+        reach = Reach.PRIVATE if allow_private else Reach.PUBLIC
+    if _blocked_always(address):
+        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        inner = embedded_ipv4(address)
+        if inner:
+            # Translated or tunnelled: the IPv4 destination decides; every one must pass.
+            return all(address_allowed(v4, reach=reach) for v4 in inner)
+    if reach is Reach.PRIVATE:
+        return True
+    if reach is Reach.PRIVATE_ONLY:
+        return not _is_global(address)
+    return _is_global(address)
 
 
 class GuardedBackend(httpcore.AsyncNetworkBackend):
     """Resolve, validate every address, connect to a validated IP."""
 
-    def __init__(self, *, allow_private: bool) -> None:
+    def __init__(self, *, reach: Reach) -> None:
         self._inner = httpcore.AnyIOBackend()
-        self._allow_private = allow_private
+        self._reach = reach
 
     async def resolve(self, host: str, port: int) -> list[str]:
         try:
@@ -99,7 +170,7 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
             msg = f"no addresses for {host}"
             raise httpcore.ConnectError(msg)
         for text in addresses:
-            if not address_allowed(ipaddress.ip_address(text), allow_private=self._allow_private):
+            if not address_allowed(ipaddress.ip_address(text), reach=self._reach):
                 msg = "egress to a blocked address range"
                 raise httpcore.ConnectError(msg)
         return addresses
@@ -135,12 +206,16 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
 
 def guarded_client(
     *,
-    allow_private: bool,
+    reach: Reach,
     connect_timeout: float,
     read_timeout: float,
     max_connections: int = 200,
 ) -> httpx.AsyncClient:
-    """The single egress client factory. One client per private-network allowance."""
+    """The single egress client factory: one client per :class:`Reach`.
+
+    Waiting for a free pooled connection is bounded by the connect timeout, not the (long)
+    read timeout, so pool exhaustion fails fast with 503 instead of queueing for minutes.
+    """
     transport = httpx.AsyncHTTPTransport(retries=0)
     # httpx has no public hook for the network backend; replace its pool with one using the
     # guarded backend. Covered by tests that fail if this ever stops taking effect.
@@ -149,11 +224,11 @@ def guarded_client(
         max_connections=max_connections,
         max_keepalive_connections=max_connections,
         keepalive_expiry=30.0,
-        network_backend=GuardedBackend(allow_private=allow_private),
+        network_backend=GuardedBackend(reach=reach),
     )
     return httpx.AsyncClient(
         transport=transport,
         follow_redirects=False,
         trust_env=False,
-        timeout=httpx.Timeout(read_timeout, connect=connect_timeout),
+        timeout=httpx.Timeout(read_timeout, connect=connect_timeout, pool=connect_timeout),
     )

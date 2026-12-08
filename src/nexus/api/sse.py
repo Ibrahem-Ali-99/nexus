@@ -14,7 +14,7 @@ import anyio
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
-from nexus.pipeline.chat import Data, Heartbeat, StreamEvent
+from nexus.pipeline.chat import Batch, Data, Heartbeat, StreamEvent
 
 HEARTBEAT = b": keep-alive\n\n"
 DONE = b"data: [DONE]\n\n"
@@ -23,6 +23,8 @@ DONE = b"data: [DONE]\n\n"
 def frame(event: StreamEvent) -> bytes:
     if isinstance(event, Data):
         return b"data: " + event.payload + b"\n\n"
+    if isinstance(event, Batch):
+        return b"".join(b"data: " + payload + b"\n\n" for payload in event.payloads)
     if isinstance(event, Heartbeat):
         return HEARTBEAT
     return DONE

@@ -26,6 +26,7 @@ from nexus.metering.ledger import (
     SpillFiles,
     UsageRecord,
     is_permanent,
+    retention_cutoff,
 )
 from nexus.pipeline.errors import GatewayError
 from nexus.pipeline.request import parse_chat_request, recordable_model
@@ -476,3 +477,36 @@ def test_scram_verifier_matches_rfc7677_derivation() -> None:
     assert keys == f"{base64.b64encode(stored).decode()}:{base64.b64encode(server).decode()}"
     assert "pencil" not in verifier
     assert scram_sha256_verifier("pencil") != scram_sha256_verifier("pencil")  # random salt
+
+
+@pytest.mark.parametrize(
+    ("now", "months", "expected"),
+    [
+        (datetime(2026, 12, 8, tzinfo=UTC), 13, datetime(2025, 11, 1, tzinfo=UTC)),
+        (datetime(2026, 1, 31, 23, 59, tzinfo=UTC), 1, datetime(2025, 12, 1, tzinfo=UTC)),
+        (datetime(2026, 3, 1, tzinfo=UTC), 14, datetime(2025, 1, 1, tzinfo=UTC)),
+    ],
+)
+def test_retention_cutoff_matches_the_partition_rule(
+    now: datetime, months: int, expected: datetime
+) -> None:
+    assert retention_cutoff(months, now=now) == expected
+
+
+@pytest.mark.anyio
+async def test_records_past_retention_are_dead_lettered_not_retried(tmp_path: Path) -> None:
+    store = _Store()
+    dead: list[int] = []
+    cutoff = datetime(2026, 1, 1, tzinfo=UTC)
+    writer = LedgerWriter(
+        store, SpillFiles(tmp_path), batch_size=10, flush_interval=1,
+        on_dead_letter=dead.append, retention_cutoff=lambda: cutoff,
+    )  # fmt: skip
+    tenant = uuid.uuid4()
+    old = dataclasses.replace(_record(tenant), ts=datetime(2025, 12, 31, 23, 59, tzinfo=UTC))
+    fresh = _record(tenant)
+    SpillFiles(tmp_path).write([old, fresh])
+    assert await writer.replay() == 2
+    assert [r.id for _, batch in store.writes for r in batch] == [fresh.id]
+    assert dead == [1]
+    assert SpillFiles(tmp_path).pending() == []

@@ -15,7 +15,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -66,6 +66,13 @@ class Data:
 
 
 @dataclass(frozen=True)
+class Batch:
+    """Several upstream payloads that arrived together, written to the client in one send."""
+
+    payloads: tuple[bytes, ...]
+
+
+@dataclass(frozen=True)
 class Heartbeat:
     pass
 
@@ -75,7 +82,7 @@ class Done:
     pass
 
 
-StreamEvent = Data | Heartbeat | Done
+StreamEvent = Data | Batch | Heartbeat | Done
 
 
 @dataclass
@@ -112,6 +119,8 @@ class _Outcome:
     ttft: float | None = None
     upstream_seconds: float = 0.0
     client_seconds: float = 0.0  # time blocked handing chunks to the client
+    span: trace.Span | None = None  # the request's span; content-free (ADR-012)
+    stream_span: bool = False  # True when _finish must end the span (streaming)
 
 
 class ChatPipeline:
@@ -234,6 +243,7 @@ class ChatPipeline:
     async def complete(self, prepared: Prepared) -> CompletionResult:
         outcome = _Outcome()
         with tracing.tracer().start_as_current_span("nexus.chat") as span:
+            outcome.span = span
             _span_request(span, prepared)
             began = time.perf_counter()
             try:
@@ -275,15 +285,19 @@ class ChatPipeline:
             outcome.usage = completion.usage or _estimate_completion(prepared, completion.body)
             outcome.ttft = time.perf_counter() - prepared.started
             cost = self._finish(prepared, outcome)
-            span.set_attribute(tracing.GEN_AI_INPUT_TOKENS, outcome.usage.input_tokens)
-            span.set_attribute(tracing.GEN_AI_OUTPUT_TOKENS, outcome.usage.output_tokens)
         headers = _headers(prepared) | {"x-nexus-cost-usd": f"{cost:.9f}"}
         return CompletionResult(body=completion.body, headers=headers)
 
     # Stage 7b: streaming -------------------------------------------------------------------
     async def open_stream(self, prepared: Prepared) -> StreamResult:
-        """Open the upstream stream; errors before the first byte become HTTP errors."""
-        outcome = _Outcome()
+        """Open the upstream stream; errors before the first byte become HTTP errors.
+
+        The span starts here and ends when the relay finishes (``_finish``), so it covers the
+        whole stream although the relay runs after this method has returned.
+        """
+        outcome = _Outcome(stream_span=True)
+        outcome.span = tracing.tracer().start_span("nexus.chat")
+        _span_request(outcome.span, prepared)
         began = time.perf_counter()
         try:
             upstream = await self._adapter(prepared.deployment).open_stream(
@@ -327,50 +341,63 @@ class ChatPipeline:
     async def _relay(  # noqa: PLR0912, PLR0915 (one linear relay loop reads best in one place)
         self, prepared: Prepared, upstream: UpstreamStream, outcome: _Outcome
     ) -> AsyncGenerator[StreamEvent, None]:
-        iterator = upstream.__aiter__()
-        pending: asyncio.Future[StreamChunk] | None = None
+        reader = _UpstreamReader(upstream)
         content_chunks = 0
         finished = False
         wants_usage = prepared.request.client_wants_usage
         try:
             while True:
                 began = time.perf_counter()
-                # Every wait for the upstream is bounded: while it is silent (before the first
-                # token, or mid-stream while a model reasons) heartbeat comments keep proxies
-                # from timing out the connection (GW-10), and a shutdown deadline is noticed
-                # on time rather than at the next chunk (RL-7).
-                pending = asyncio.ensure_future(anext(iterator))
-                while True:
-                    done, _ = await asyncio.wait({pending}, timeout=self._wait_timeout())
-                    if done:
-                        break
-                    outcome.upstream_seconds += time.perf_counter() - began
-                    if self._drain.expired():
-                        raise _DrainTimeoutError
-                    yield Heartbeat()
-                    began = time.perf_counter()
-                future, pending = pending, None
-                try:
-                    chunk = future.result()
-                except StopAsyncIteration:
-                    break
+                items: list[StreamChunk | _Ended] = []
+                if reader.queue.empty():
+                    # Every wait for the upstream is bounded: while it is silent (before the
+                    # first token, or mid-stream while a model reasons) heartbeat comments keep
+                    # proxies from timing out the connection (GW-10), and a shutdown deadline is
+                    # noticed on time rather than at the next chunk (RL-7).
+                    while True:
+                        try:
+                            async with asyncio.timeout(self._wait_timeout()):
+                                items.append(await reader.queue.get())
+                            break
+                        except TimeoutError:
+                            outcome.upstream_seconds += time.perf_counter() - began
+                            if self._drain.expired():
+                                raise _DrainTimeoutError from None
+                            yield Heartbeat()
+                            began = time.perf_counter()
+                # Everything already received goes out in one write: one event-loop round trip
+                # and one socket send per batch instead of per chunk.
+                while not reader.queue.empty():
+                    items.append(reader.queue.get_nowait())
                 now = time.perf_counter()
                 outcome.upstream_seconds += now - began
-                if chunk.usage is not None:
-                    outcome.usage = chunk.usage
-                if chunk.has_content:
-                    content_chunks += 1
-                if outcome.ttft is None and (chunk.has_content or not chunk.is_usage_only):
-                    outcome.ttft = now - prepared.started
-                    self._metrics.ttft.labels(prepared.deployment.alias).observe(outcome.ttft)
-                payload = chunk.raw
-                if chunk.usage is not None and not wants_usage:
-                    if chunk.is_usage_only:
-                        continue  # GW-9: requested upstream for metering, not for the client
-                    payload = _without_usage(payload)
-                handed = time.perf_counter()
-                yield Data(payload)
-                outcome.client_seconds += time.perf_counter() - handed
+                payloads: list[bytes] = []
+                ended: _Ended | None = None
+                for item in items:
+                    if isinstance(item, _Ended):
+                        ended = item
+                        break
+                    if item.usage is not None:
+                        outcome.usage = item.usage
+                    if item.has_content:
+                        content_chunks += 1
+                    if outcome.ttft is None and (item.has_content or not item.is_usage_only):
+                        outcome.ttft = now - prepared.started
+                        self._metrics.ttft.labels(prepared.deployment.alias).observe(outcome.ttft)
+                    payload = item.raw
+                    if item.usage is not None and not wants_usage:
+                        if item.is_usage_only:
+                            continue  # GW-9: requested upstream for metering, not for the client
+                        payload = _without_usage(payload)
+                    payloads.append(payload)
+                if payloads:
+                    handed = time.perf_counter()
+                    yield Batch(tuple(payloads))
+                    outcome.client_seconds += time.perf_counter() - handed
+                if ended is not None:
+                    if ended.error is not None:
+                        raise ended.error
+                    break
                 if self._drain.expired():
                     raise _DrainTimeoutError
             finished = True
@@ -399,7 +426,7 @@ class ChatPipeline:
             yield Done()
         finally:
             with anyio.CancelScope(shield=True):
-                await _close_upstream(pending, iterator, upstream)
+                await reader.close()
             if not finished and outcome.status == "ok":
                 outcome.status, outcome.http_status, outcome.error_code = (
                     "cancelled",
@@ -468,7 +495,7 @@ class ChatPipeline:
                 ttft_ms=None if outcome.ttft is None else outcome.ttft * 1000,
                 latency_ms=latency * 1000,
                 upstream_ms=outcome.upstream_seconds * 1000,
-                trace_id=_trace_id(),
+                trace_id=_trace_id(outcome.span),
                 decision=prepared.decision,
             )
         )
@@ -488,6 +515,7 @@ class ChatPipeline:
                 }
             },
         )
+        _close_span(outcome, usage)
         return cost
 
     def _record_rejection(
@@ -525,28 +553,57 @@ class ChatPipeline:
                 ttft_ms=None,
                 latency_ms=latency * 1000,
                 upstream_ms=None,
-                trace_id=_trace_id(),
+                trace_id=_trace_id(trace.get_current_span()),
                 decision=decision,
             )
         )
 
 
-async def _close_upstream(
-    pending: asyncio.Future[StreamChunk] | None,
-    iterator: AsyncIterator[StreamChunk],
-    upstream: UpstreamStream,
-) -> None:
-    """Release the upstream connection; closing the response cancels the request (GW-8)."""
-    if pending is not None and not pending.done():
-        pending.cancel()
-        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, UpstreamError):
-            await pending
-    closer = getattr(iterator, "aclose", None)
-    if closer is not None:
-        # Already closed, or failed while closing: the response is closed below regardless.
-        with contextlib.suppress(RuntimeError, UpstreamError):
-            await closer()
-    await upstream.aclose()
+@dataclass(frozen=True)
+class _Ended:
+    """The upstream finished (``error`` is None) or failed."""
+
+    error: Exception | None
+
+
+class _UpstreamReader:
+    """Pumps upstream chunks into a bounded queue from one task per stream.
+
+    The relay can then forward every chunk that has already arrived in a single write, and wait
+    with a timeout (heartbeats, drain) without creating a task per chunk. The bound gives
+    backpressure: a slow client stops the reader, which stops reading the upstream socket.
+    The pump never raises: failures travel through the queue, so none goes unretrieved.
+    """
+
+    def __init__(self, upstream: UpstreamStream, *, max_buffered: int = 64) -> None:
+        self.queue: asyncio.Queue[StreamChunk | _Ended] = asyncio.Queue(maxsize=max_buffered)
+        self._upstream = upstream
+        self._iterator = upstream.__aiter__()
+        self._task = asyncio.create_task(self._pump(), name="nexus-upstream-reader")
+
+    async def _pump(self) -> None:
+        try:
+            async for chunk in self._iterator:
+                await self.queue.put(chunk)
+        except UpstreamError as error:
+            await self.queue.put(_Ended(error))
+        except Exception as error:  # a defect: the relay reports it as internal_error
+            await self.queue.put(_Ended(error))
+        else:
+            await self.queue.put(_Ended(None))
+
+    async def close(self) -> None:
+        """Stop reading and release the upstream connection; closing cancels it (GW-8)."""
+        if not self._task.done():
+            self._task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self._task
+        closer = getattr(self._iterator, "aclose", None)
+        if closer is not None:
+            # Already closed, or failed while closing: the response is closed below regardless.
+            with contextlib.suppress(RuntimeError, UpstreamError):
+                await closer()
+        await self._upstream.aclose()
 
 
 class _DrainTimeoutError(Exception):
@@ -654,6 +711,31 @@ def _span_request(span: trace.Span, prepared: Prepared) -> None:
     span.set_attribute("nexus.request_id", str(prepared.request_id))
 
 
-def _trace_id() -> str | None:
-    context = trace.get_current_span().get_span_context()
+def _trace_id(span: trace.Span | None) -> str | None:
+    if span is None:
+        return None
+    context = span.get_span_context()
     return format(context.trace_id, "032x") if context.is_valid else None
+
+
+def _close_span(outcome: _Outcome, usage: Usage) -> None:
+    """Annotate the request span with outcome metadata only (never content, ADR-012).
+
+    A span opened with ``start_span`` (streaming) is ended here; the non-streaming span is
+    ended by its ``with`` block.
+    """
+    span = outcome.span
+    if span is None:
+        return
+    span.set_attribute(tracing.GEN_AI_INPUT_TOKENS, usage.input_tokens)
+    span.set_attribute(tracing.GEN_AI_OUTPUT_TOKENS, usage.output_tokens)
+    span.set_attribute("nexus.status", outcome.status)
+    span.set_attribute("http.response.status_code", outcome.http_status)
+    span.set_attribute("nexus.usage_estimated", usage.estimated)
+    if outcome.ttft is not None:
+        span.set_attribute("nexus.ttft_ms", round(outcome.ttft * 1000, 3))
+    if outcome.error_code is not None:
+        span.set_attribute("error.type", outcome.error_code)
+        span.set_status(trace.StatusCode.ERROR)
+    if outcome.stream_span:
+        span.end()
