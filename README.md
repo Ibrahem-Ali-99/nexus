@@ -60,6 +60,15 @@ regressed. The 500-concurrent-stream check completed 377/500 in the baseline and
 candidate, but that count is confounded by a documented mock-server stall (protocol) and is not
 claimed as an improvement.
 
+## Evaluation and shadow mode (M7)
+
+```sh
+uv run python -m nexus.evaluation.experiments run benchmarks/experiments/e2-route-policies.json     --source llmrouterbench --sample 3000 --sample-seed 0 --fail-on-regression
+uv run python -m nexus.evaluation.experiments compare <baseline-run-dir> <candidate-run-dir> --arm <arm>
+```
+
+Shadow policies are managed under `/admin/v1/tenants/{id}/shadow-policies` (ADR-024). Results are MEASURED offline or PREDICTED, never production improvements.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) ≥ 0.9 (installs the pinned Python 3.12 automatically)
