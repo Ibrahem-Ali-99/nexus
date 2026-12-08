@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import ctypes
 import importlib.metadata
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -34,11 +36,23 @@ import asyncpg
 import httpx
 import numpy as np
 
+from bench_proc import (
+    HarnessError,
+    Progress,
+    Supervisor,
+    descendants,
+    free_ports,
+    kill_children_with_this_process,
+    pid_alive,
+    raise_on_termination_signals,
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 20261207
 BOOTSTRAP = 2000
-MOCK_PORT = 9100  # the seeded mock deployments point at 127.0.0.1:9100
-STREAM_ALIAS = "bench/stream-tpot50"
+SEEDED_ALIAS = "mock/echo"  # the gateway arm copies this deployment (Deviation 2)
+LOCK_KEY = 73_020_261_208  # pg advisory lock: one benchmark run at a time on this database
+STAGE_TIMEOUT_S = 3600.0  # no stage of the full suite comes close; a hang aborts the run
 MOCK_WORKERS = 4
 LOAD_PROCESSES = 4  # throughput load: 4 processes x 16 = 64 concurrent requests
 PROFILES = {"small": (200, 16), "medium": (8_000, 128), "large": (64_000, 256)}
@@ -98,82 +112,14 @@ def _pin(pid: int, mask: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
-def _descendants(pid: int) -> list[int]:
-    """``pid`` and all its descendants (the Windows venv launcher spawns the real interpreter,
-    and uvicorn workers are further children)."""
-    if sys.platform != "win32":
-        return [pid]
-
-    class Entry(ctypes.Structure):
-        _fields_ = [
-            ("size", ctypes.c_ulong), ("usage", ctypes.c_ulong), ("pid", ctypes.c_ulong),
-            ("heap", ctypes.c_size_t), ("module", ctypes.c_ulong), ("threads", ctypes.c_ulong),
-            ("parent", ctypes.c_ulong), ("priority", ctypes.c_long), ("flags", ctypes.c_ulong),
-            ("exe", ctypes.c_char * 260),
-        ]  # fmt: skip
-
-    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined,unused-ignore]
-    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)
-    parents: dict[int, int] = {}
-    entry = Entry()
-    entry.size = ctypes.sizeof(Entry)
-    more = kernel32.Process32First(ctypes.c_void_p(snapshot), ctypes.byref(entry))
-    while more:
-        parents[int(entry.pid)] = int(entry.parent)
-        more = kernel32.Process32Next(ctypes.c_void_p(snapshot), ctypes.byref(entry))
-    kernel32.CloseHandle(ctypes.c_void_p(snapshot))
-    tree, frontier = [pid], [pid]
-    while frontier:
-        current = frontier.pop()
-        for child, parent in parents.items():
-            if parent == current and child not in tree:
-                tree.append(child)
-                frontier.append(child)
-    return tree
-
-
 def _pin_tree(pid: int, mask: int) -> list[int]:
-    tree = _descendants(pid)
-    for member in tree:
-        _pin(member, mask)
+    """Pin ``pid`` and its descendants; abort unless every live member was pinned."""
+    tree = descendants(pid)
+    failed = [member for member in tree if not _pin(member, mask) and pid_alive(member)]
+    if failed:
+        msg = f"could not set CPU affinity of {failed} (tree of {pid})"
+        raise HarnessError(msg)
     return tree
-
-
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    if sys.platform == "win32":  # the whole tree: launcher, interpreter and workers
-        subprocess.run(
-            ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-            capture_output=True,
-            check=False,
-        )
-    else:
-        process.terminate()
-    try:
-        process.wait(timeout=20)
-    except subprocess.TimeoutExpired:
-        process.kill()
-
-
-def _start(args: list[str], env: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
-    handle = log.open("wb")
-    return subprocess.Popen(
-        [sys.executable, *args], env=env, stdout=handle, stderr=subprocess.STDOUT, cwd=ROOT
-    )
-
-
-async def _wait_http(url: str, timeout: float = 30.0) -> None:
-    deadline = time.monotonic() + timeout
-    async with httpx.AsyncClient() as client:
-        while time.monotonic() < deadline:
-            try:
-                if (await client.get(url)).status_code < 500:
-                    return
-            except httpx.HTTPError:
-                pass
-            await asyncio.sleep(0.2)
-    msg = f"{url} did not come up"
-    raise RuntimeError(msg)
 
 
 # Load generation -----------------------------------------------------------------------------
@@ -340,31 +286,51 @@ async def throughput(
     } | ({"latencies": latencies} if keep else {})
 
 
-async def throughput_multi(
-    arm: Arm, out: Path, warmup_s: float, duration_s: float, mask: int
+def throughput_multi(
+    supervisor: Supervisor, arm: Arm, *, out: Path, warmup_s: float, duration_s: float, mask: int
 ) -> dict[str, Any]:
     """Closed loop at 64 concurrent requests spread over LOAD_PROCESSES load processes."""
     per = 64 // LOAD_PROCESSES
-    spec = json.dumps(
-        asdict(arm) | {"concurrency": per, "warmup": warmup_s, "duration": duration_s}
-    )
-    workers = [
-        subprocess.Popen(
-            [sys.executable, __file__, "--throughput-worker", spec],
-            stdout=subprocess.PIPE,
-            cwd=ROOT,
-        )
-        for _ in range(LOAD_PROCESSES)
+    results = [out / "workers" / f"throughput_{arm.name}_{i}.json" for i in range(LOAD_PROCESSES)]
+    results[0].parent.mkdir(exist_ok=True)
+    commands = [
+        [
+            __file__,
+            "--throughput-worker",
+            json.dumps(
+                asdict(arm)
+                | {
+                    "concurrency": per,
+                    "warmup": warmup_s,
+                    "duration": duration_s,
+                    "result": str(r),
+                    "mask": mask,
+                }
+            ),
+        ]
+        for r in results
     ]
-    for worker in workers:
-        _pin_tree(worker.pid, mask)
-    timeout = duration_s + warmup_s + 120
-    parts = [json.loads(worker.communicate(timeout=timeout)[0]) for worker in workers]
+
+    parts = supervisor.run_workers(
+        f"throughput_{arm.name}",
+        commands,
+        results,
+        out / "workers",
+        timeout=duration_s + warmup_s + 120,
+    )
+    for index, part in enumerate(parts):
+        for key in ("latencies", "duration_s", "errors", "failures"):
+            if key not in part:
+                msg = f"throughput worker {arm.name}[{index}] result lacks {key!r}"
+                raise HarnessError(msg)
     latencies = np.array([v for part in parts for v in part["latencies"]])
     elapsed = max(part["duration_s"] for part in parts)
     (out / f"throughput_{arm.name}.json").write_text(json.dumps(parts), encoding="utf-8")
     for part in parts:
         FAILURES.extend({"test": "throughput", "arm": arm.name} | f for f in part["failures"])
+    if latencies.size == 0:
+        msg = f"throughput {arm.name}: no request completed"
+        raise HarnessError(msg)
     return {
         "arm": arm.name,
         "concurrency": per * LOAD_PROCESSES,
@@ -380,6 +346,11 @@ async def throughput_multi(
 
 def _throughput_worker(spec_text: str) -> None:
     spec = json.loads(spec_text)
+    # The worker pins itself: on Windows the venv launcher starts the real interpreter as a
+    # child, so pinning from the parent right after Popen could miss it.
+    if not _pin(os.getpid(), spec["mask"]):
+        msg = "load worker could not set its CPU affinity"
+        raise SystemExit(msg)
     arm = Arm(spec["name"], spec["url"], spec["headers"], spec["model"])
     result = asyncio.run(
         throughput(
@@ -390,7 +361,10 @@ def _throughput_worker(spec_text: str) -> None:
             keep=True,
         )
     )
-    print(json.dumps(result))
+    target = Path(spec["result"])
+    partial = target.with_suffix(".tmp")
+    partial.write_text(json.dumps(result), encoding="utf-8")
+    partial.replace(target)  # the parent sees either no file or a complete one
 
 
 async def concurrent_streams(arm: Arm, *, streams: int, tokens: int) -> dict[str, Any]:
@@ -566,35 +540,99 @@ def _peak_rss(pid: int) -> int | None:
 
 
 # Main ----------------------------------------------------------------------------------------
-async def _ensure_stream_deployment(owner_url: str) -> None:
-    """A global mock deployment with 50 ms per token for the concurrent-streams run."""
+async def _lock_and_create_deployments(
+    owner_url: str, run_id: str, mock_port: int
+) -> tuple[asyncpg.Connection, dict[str, str]]:
+    """Take the run lock and create this run's registry rows; returns the lock connection.
+
+    The gateway-arm alias copies the seeded ``mock/echo`` deployment (upstream model, tier,
+    region, limits, capabilities and current price); the stream alias additionally sets 50 ms
+    per token. Only their endpoint differs: this run's mock port. Rows of earlier runs that
+    crashed before cleanup are removed under the lock (no other run can be using them).
+    """
     connection = await asyncpg.connect(owner_url)
     try:
-        existing = await connection.fetchval(
-            "SELECT id FROM nexus.model_deployment WHERE tenant_id IS NULL AND alias = $1",
-            STREAM_ALIAS,
-        )
-        if existing is None:
+        if not await connection.fetchval("SELECT pg_try_advisory_lock($1)", LOCK_KEY):
+            msg = "another benchmark run holds the lock on this database"
+            raise HarnessError(msg)
+        await _delete_run_deployments(connection, "bench/run-%")
+        aliases = {
+            "echo": f"bench/run-{run_id}/echo",
+            "stream": f"bench/run-{run_id}/stream-tpot50",
+        }
+        endpoint = f"http://127.0.0.1:{mock_port}/v1"
+        for key, alias in aliases.items():
             deployment_id = uuid.uuid4()
-            await connection.execute(
-                "INSERT INTO nexus.model_deployment (id, alias, provider, upstream_model, "
-                "endpoint, privacy_tier, region, context_window, max_output_tokens, "
-                "allow_private_network) VALUES ($1, $2, 'openai_compatible', "
-                "'mock-echo:tpot=50', $3, 'restricted', 'local', 32000, 4096, true)",
+            inserted = await connection.execute(
+                "INSERT INTO nexus.model_deployment (id, tenant_id, alias, provider, "
+                "upstream_model, endpoint, api_key_env, privacy_tier, tier_attested_by, region, "
+                "context_window, max_output_tokens, capabilities, allow_private_network, enabled) "
+                "SELECT $1, NULL, $2, provider, "
+                "CASE WHEN $4 THEN upstream_model || ':tpot=50' ELSE upstream_model END, $3, "
+                "api_key_env, privacy_tier, tier_attested_by, region, context_window, "
+                "max_output_tokens, capabilities, allow_private_network, enabled "
+                "FROM nexus.model_deployment WHERE tenant_id IS NULL AND alias = $5",
                 deployment_id,
-                STREAM_ALIAS,
-                f"http://127.0.0.1:{MOCK_PORT}/v1",
+                alias,
+                endpoint,
+                key == "stream",
+                SEEDED_ALIAS,
             )
+            if inserted != "INSERT 0 1":
+                msg = f"seeded deployment {SEEDED_ALIAS!r} not found (run nexus.store.migrate)"
+                raise HarnessError(msg)
             await connection.execute(
                 "INSERT INTO nexus.price (deployment_id, effective_from, input_per_mtok, "
-                "output_per_mtok) VALUES ($1, now() - interval '1 day', 1.0, 2.0)",
+                "output_per_mtok, reasoning_per_mtok) "
+                "SELECT $1, now() - interval '1 day', input_per_mtok, output_per_mtok, "
+                "reasoning_per_mtok FROM nexus.price AS p JOIN nexus.model_deployment AS d "
+                "ON d.id = p.deployment_id WHERE d.tenant_id IS NULL AND d.alias = $2 "
+                "AND p.effective_from <= now() ORDER BY p.effective_from DESC LIMIT 1",
                 deployment_id,
+                SEEDED_ALIAS,
             )
-    finally:
-        await connection.close()
+    except BaseException:
+        await connection.close()  # closing the session releases the advisory lock
+        raise
+    return connection, aliases
 
 
-async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear protocol script)
+async def _delete_run_deployments(connection: asyncpg.Connection, pattern: str) -> None:
+    """Delete harness-owned rows. The ``bench/run-`` alias prefix is reserved for the harness."""
+    async with connection.transaction():
+        await _delete_rows(connection, pattern)
+
+
+async def _delete_rows(connection: asyncpg.Connection, pattern: str) -> None:
+    await connection.execute(
+        "DELETE FROM nexus.price WHERE deployment_id IN (SELECT id FROM nexus.model_deployment "
+        "WHERE tenant_id IS NULL AND alias LIKE $1)",
+        pattern,
+    )
+    await connection.execute(
+        "DELETE FROM nexus.model_deployment WHERE tenant_id IS NULL AND alias LIKE $1", pattern
+    )
+
+
+def _abort(out: Path, progress: Progress, stage: str, error: BaseException) -> Path:
+    """Record why the run aborted and move it out of results/ (it is not a valid run)."""
+    progress.event(stage, "aborted", error=type(error).__name__)
+    (out / "aborted.json").write_text(
+        json.dumps(
+            {"stage": stage, "error": type(error).__name__, "message": str(error)[:4000]},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    if out.parent.name == "results":
+        target = ROOT / "benchmarks" / "scratch" / f"aborted-{out.name}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(out), str(target))
+        return target
+    return out
+
+
+async def run(args: argparse.Namespace) -> Path:
     sha = _git("rev-parse", "HEAD")
     dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
     if dirty and not args.allow_dirty:
@@ -610,94 +648,177 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
     parent = "scratch" if kind == "smoke" else "results"
     out = ROOT / "benchmarks" / parent / f"{kind}-{stamp}-{sha[:8]}"
     out.mkdir(parents=True)
+    progress = Progress(out / "progress.jsonl")
+    try:
+        return await _run(
+            args, out=out, progress=progress, sha=sha, dirty=dirty, stamp=stamp, kind=kind
+        )
+    except SystemExit:
+        raise
+    except BaseException as error:  # every failure, including Ctrl+C and timeouts, aborts
+        stage = _CURRENT_STAGE[0]
+        moved = _abort(out, progress, stage, error)
+        msg = f"benchmark aborted at stage {stage!r}: {error}\n(diagnostics in {moved})"
+        raise SystemExit(msg) from error
 
+
+_CURRENT_STAGE = ["setup"]
+
+
+@contextlib.asynccontextmanager
+async def _stage(progress: Progress, name: str, health: Any) -> Any:  # noqa: ANN401
+    """A bounded stage: health-checked before it starts, timed out if it hangs."""
+    _CURRENT_STAGE[0] = name
+    if health is not None:
+        await health()
+    progress.event(name, "start")
+    async with asyncio.timeout(STAGE_TIMEOUT_S):
+        yield
+    if health is not None:
+        await health()
+    progress.event(name, "done")
+
+
+async def _run(  # noqa: PLR0915 (one linear protocol script)
+    args: argparse.Namespace,
+    *,
+    out: Path,
+    progress: Progress,
+    sha: str,
+    dirty: bool,
+    stamp: str,
+    kind: str,
+) -> Path:
     owner_url, admin_token = os.environ["NEXUS_OWNER_DATABASE_URL"], os.environ["NEXUS_ADMIN_TOKEN"]
-    await _ensure_stream_deployment(owner_url)
+    run_id = f"{stamp}-{uuid.uuid4().hex[:6]}"
+    _CURRENT_STAGE[0] = "setup"
     cpus = os.cpu_count() or 1
     gateway_mask, other_mask = 0xF, ((1 << cpus) - 1) & ~0xF
     env = dict(os.environ)
-    env |= {
-        "NEXUS_GATEWAY_PORT": str(args.gateway_port),
-        "NEXUS_ADMIN_PORT": str(args.admin_port),
-        "NEXUS_USAGE_SPILL_DIR": str(out / "spill"),
-        "PYTHONHASHSEED": "0",
-    }
-    mock = _start(
-        ["-m", "uvicorn", "nexus.providers.mock:create_app", "--factory", "--host", "127.0.0.1",
-         "--port", str(MOCK_PORT), "--workers", str(MOCK_WORKERS), "--log-level", "warning",
-         "--no-access-log"],
-        env,
-        out / "mock.log",
-    )  # fmt: skip
+    env |= {"NEXUS_USAGE_SPILL_DIR": str(out / "spill"), "PYTHONHASHSEED": "0"}
     gateway_env = dict(env)
-    gateway_source: dict[str, str] = {"src": str(ROOT / "src"), "git_sha": sha}
+    expected_src = ROOT / "src"
+    gateway_source: dict[str, str] = {"src": str(expected_src), "git_sha": sha}
     if args.gateway_src is not None:
         # A baseline gateway from another checkout (same venv and lockfile): its src directory
         # goes first on sys.path, ahead of the editable install of this checkout.
-        source = Path(args.gateway_src).resolve()
-        gateway_env["PYTHONPATH"] = str(source)
+        expected_src = Path(args.gateway_src).resolve()
+        gateway_env["PYTHONPATH"] = str(expected_src)
         checkout = subprocess.run(
-            ["git", "-C", str(source), "rev-parse", "HEAD"],
+            ["git", "-C", str(expected_src), "rev-parse", "HEAD"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()  # fmt: skip
-        gateway_source = {"src": str(source), "git_sha": checkout}
+        gateway_source = {"src": str(expected_src), "git_sha": checkout}
     resolved = subprocess.run(
         [sys.executable, "-c", "import nexus, sys; sys.stdout.write(nexus.__file__)"],
         env=gateway_env, capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
+    if Path(resolved).resolve().parent.parent != expected_src:
+        msg = f"gateway would import nexus from {resolved}, expected {expected_src}"
+        raise HarnessError(msg)
     gateway_source["nexus_imported_from"] = resolved
-    gateway = _start(["-m", "nexus.serve"], gateway_env, out / "gateway.log")
+    pinned: dict[str, Any] = {}
+    # Ports are allocated as late as possible; a port taken in between makes the readiness
+    # ownership check abort the run rather than measure another process.
+    gateway_port, admin_port, mock_port = free_ports(3)
+    ports = {"NEXUS_GATEWAY_PORT": str(gateway_port), "NEXUS_ADMIN_PORT": str(admin_port)}
+    env |= ports
+    gateway_env |= ports
+    progress.event("setup", "start", gateway_port=gateway_port, admin_port=admin_port,
+                   mock_port=mock_port, run_id=run_id)  # fmt: skip
+    # Closes its connection itself if it fails; from here on, the finally below releases the
+    # lock and deletes this run's rows on every exit path.
+    lock, aliases = await _lock_and_create_deployments(owner_url, run_id, mock_port)
     try:
-        gw = f"http://127.0.0.1:{args.gateway_port}"
-        admin = f"http://127.0.0.1:{args.admin_port}"
-        await _wait_http(f"{gw}/readyz")
-        await _wait_http(f"http://127.0.0.1:{MOCK_PORT}/v1/chat/completions")
-        # Pinned once every process of each tree exists.
-        pinned = {
-            "gateway_pids": _pin_tree(gateway.pid, gateway_mask),
-            "mock_pids": _pin_tree(mock.pid, other_mask),
-            "loadgen_pid": os.getpid(),
-        }
-        _pin(os.getpid(), other_mask)
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{admin}/admin/v1/tenants/00000000-0000-4000-8000-000000000001/keys",
-                headers={"authorization": f"Bearer {admin_token}"},
-                json={},
+        with Supervisor(cwd=ROOT) as supervisor:
+            mock = supervisor.start(
+                "mock",
+                ["-m", "uvicorn", "nexus.providers.mock:create_app", "--factory", "--host",
+                 "127.0.0.1", "--port", str(mock_port), "--workers", str(MOCK_WORKERS),
+                 "--log-level", "warning", "--no-access-log"],
+                env,
+                out / "mock.log",
+                ports=(mock_port,),
+            )  # fmt: skip
+            gateway = supervisor.start(
+                "gateway", ["-m", "nexus.serve"], gateway_env, out / "gateway.log",
+                ports=(gateway_port, admin_port),
+            )  # fmt: skip
+            gw = f"http://127.0.0.1:{gateway_port}"
+            admin = f"http://127.0.0.1:{admin_port}"
+            mock_url = f"http://127.0.0.1:{mock_port}/v1/chat/completions"
+            await supervisor.wait_ready(gateway, f"{gw}/readyz", ok_below=300)
+            await supervisor.wait_ready(mock, mock_url)
+            await supervisor.wait_ready(gateway, f"{admin}/readyz", ok_below=300)
+
+            async def health() -> None:
+                await supervisor.check_healthy(gateway, f"{gw}/readyz")
+                await supervisor.check_healthy(mock, mock_url)
+
+            # Pinned once every process of each tree exists.
+            pinned = {
+                "gateway_pids": _pin_tree(gateway.process.pid, gateway_mask),
+                "mock_pids": _pin_tree(mock.process.pid, other_mask),
+                "loadgen_pid": os.getpid(),
+            }
+            _pin(os.getpid(), other_mask)
+            progress.event("setup", "done", gateway_pids=pinned["gateway_pids"])
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{admin}/admin/v1/tenants/00000000-0000-4000-8000-000000000001/keys",
+                    headers={"authorization": f"Bearer {admin_token}"},
+                    json={},
+                )
+                response.raise_for_status()
+                key = response.json()["key"]
+            arms = [
+                Arm("direct", mock_url, {}, "mock-echo"),
+                Arm("gateway", f"{gw}/v1/chat/completions", {"authorization": f"Bearer {key}"},
+                    aliases["echo"]),
+            ]  # fmt: skip
+            blocks, size, warmup = (2, 20, 10) if args.smoke else (10, 200, 200)
+            # m1h_streaming.md: every streaming cell, plus the NF-1 cell as a regression guard.
+            c1_cells = (
+                {(p, True) for p in PROFILES} | {("small", False)}
+                if args.suite == "streaming"
+                else None
             )
-            response.raise_for_status()
-            key = response.json()["key"]
-        arms = [
-            Arm("direct", f"http://127.0.0.1:{MOCK_PORT}/v1/chat/completions", {}, "mock-echo"),
-            Arm("gateway", f"{gw}/v1/chat/completions", {"authorization": f"Bearer {key}"},
-                "mock/echo"),
-        ]  # fmt: skip
-        blocks, size, warmup = (2, 20, 10) if args.smoke else (10, 200, 200)
-        # m1h_streaming.md: every streaming cell, plus the NF-1 cell as a regression guard.
-        c1_cells = (
-            {(p, True) for p in PROFILES} | {("small", False)}
-            if args.suite == "streaming"
-            else None
-        )
-        c16_cells = {(p, True) for p in PROFILES} if args.suite == "streaming" else None
-        print("latency, concurrency 1", flush=True)
-        samples = await latency_runs(arms, 1, blocks, size, warmup, cells=c1_cells)
-        print("latency, concurrency 16", flush=True)
-        samples += await latency_runs(arms, 16, blocks, size, warmup, cells=c16_cells)
-        duration, warm = (3.0, 1.0) if args.smoke else (30.0, 5.0)
-        print("throughput", flush=True)
-        tput = [await throughput_multi(arm, out, warm, duration, other_mask) for arm in arms]
-        print("concurrent streams", flush=True)
-        stream_arm = Arm("gateway", arms[1].url, arms[1].headers, STREAM_ALIAS)
-        streams = await concurrent_streams(
-            stream_arm, streams=50 if args.smoke else 500, tokens=100
-        )
-        async with httpx.AsyncClient() as client:
-            metrics = (await client.get(f"{admin}/metrics")).text
-        peak_rss = max((_peak_rss(pid) or 0) for pid in _descendants(gateway.pid))
+            c16_cells = {(p, True) for p in PROFILES} if args.suite == "streaming" else None
+            async with _stage(progress, "latency_c1", health):
+                samples = await latency_runs(arms, 1, blocks, size, warmup, cells=c1_cells)
+            async with _stage(progress, "latency_c16", health):
+                samples += await latency_runs(arms, 16, blocks, size, warmup, cells=c16_cells)
+            duration, warm = (3.0, 1.0) if args.smoke else (30.0, 5.0)
+            tput = []
+            for arm in arms:
+                async with _stage(progress, f"throughput_{arm.name}", health):
+                    tput.append(
+                        await asyncio.to_thread(
+                            throughput_multi,
+                            supervisor,
+                            arm,
+                            out=out,
+                            warmup_s=warm,
+                            duration_s=duration,
+                            mask=other_mask,
+                        )
+                    )
+            async with _stage(progress, "concurrent_streams", health):
+                stream_arm = Arm("gateway", arms[1].url, arms[1].headers, aliases["stream"])
+                streams = await concurrent_streams(
+                    stream_arm, streams=50 if args.smoke else 500, tokens=100
+                )
+            async with httpx.AsyncClient() as client:
+                metrics = (await client.get(f"{admin}/metrics")).text
+            peak_rss = max((_peak_rss(pid) or 0) for pid in descendants(gateway.process.pid))
+            _CURRENT_STAGE[0] = "cleanup"
+        progress.event("cleanup", "done", children_stopped=True)
     finally:
-        _stop(gateway)
-        _stop(mock)
+        try:
+            await _delete_run_deployments(lock, f"bench/run-{run_id}/%")
+        except Exception as error:
+            progress.event("cleanup", "warning", deployments_not_removed=type(error).__name__)
+        await lock.close()
 
     with (out / "raw.csv").open("w", encoding="utf-8") as handle:
         handle.write(",".join(Sample.__dataclass_fields__) + "\n")
@@ -765,8 +886,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke", action="store_true", help="tiny run to check the harness")
     parser.add_argument("--allow-dirty", action="store_true")
-    parser.add_argument("--gateway-port", type=int, default=18080)
-    parser.add_argument("--admin-port", type=int, default=18081)
     parser.add_argument("--throughput-worker", help=argparse.SUPPRESS)
     parser.add_argument(
         "--suite", choices=("full", "streaming"), default="full",
@@ -779,6 +898,12 @@ def main() -> None:
     if args.throughput_worker:
         _throughput_worker(args.throughput_worker)
         return
+    # Children die with the harness however it exits (Deviation 2), and SIGTERM/SIGBREAK run the
+    # same cleanup as Ctrl+C.
+    if not kill_children_with_this_process() and sys.platform == "win32":
+        msg = "could not create the kill-on-close job object; refusing to run"
+        raise SystemExit(msg)
+    raise_on_termination_signals()
     out = asyncio.run(run(args))
     print(json.dumps(json.loads((out / "summary.json").read_text())["verdicts"]))
     print(out)

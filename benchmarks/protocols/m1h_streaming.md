@@ -72,3 +72,81 @@ comparison in the candidate's favour. No candidate run had started, and no numbe
 aborted run was read or compared. The pair (baseline then candidate) is re-run back to back
 with no other workload started by the author during either arm; the analysis and thresholds
 are unchanged. The partial directory is not committed because it is incomplete.
+
+### Deviation 2 (2026-12-08, before any comparison was computed)
+
+The second baseline run (`m1h-streaming-20261208T102359Z-505c9e56`, started 10:23:59 UTC from
+commit 505c9e5) is **invalid and discarded unanalysed**. Root cause, established from its logs
+and the process table:
+
+1. Stopping the first (aborted) run killed its shell but not its process tree. Its baseline
+   gateway (ports 18080/18081) and four mock workers kept running as orphans.
+2. The harness used fixed ports (gateway 18080, admin 18081, mock 9100). The second run's
+   gateway failed to bind (`WinError 10048`) and exited, but the readiness probe only checked
+   that *something* answered HTTP on the port, so the run measured the orphaned gateway of the
+   first run: its latency traffic went to that process (the first run's `gateway.log` grew from
+   3.66 MB to 7.6 MB between 10:24 and 10:26 UTC; the second run's own log holds only the bind
+   error).
+3. At the throughput stage a load worker produced no output; the harness parsed the empty
+   stdout as JSON and crashed (`JSONDecodeError`), leaving its own harness process, mock
+   server and mock workers running. No candidate run started.
+
+All leftover processes were identified by command line and parent and stopped (the harness tree
+and the first run's four mock workers; unrelated processes were left alone). Neither discarded
+directory is committed.
+
+The harness was then fixed before any further run (no measurement method or threshold
+changed):
+
+- every run allocates free ports for the gateway, admin API and mock; harness-owned registry
+  rows point the measured aliases at the run's mock port, and an advisory lock prevents two
+  runs at once;
+- before any traffic and between stages it verifies that each server process is alive, that
+  the listening socket on its port belongs to that process tree, that `/readyz` answers, and
+  that the gateway imports `nexus` from the expected source; any failure aborts the run at
+  once;
+- all children belong to a Windows job object that kills them when the harness exits, however
+  it exits, and they are also stopped in `finally` blocks and on signals;
+- load workers write their result to a file; a missing result, non-zero exit or timeout aborts
+  with the worker's exit code and stderr tail instead of crashing;
+- stages report progress to the console and to `progress.jsonl` with bounded timeouts;
+- an aborted run is moved to the git-ignored `benchmarks/scratch/` area and never left under
+  `results/`;
+- CPU pinning is verified: a pin that fails aborts the run (previously its result was ignored),
+  and each load worker pins itself at start-up, because on Windows the venv launcher starts the
+  real interpreter as a child and pinning from the parent right after start-up could miss it.
+  The intended pinning is unchanged; it is now guaranteed rather than best effort.
+
+An independent review of the harness changes found no critical issues; its two high findings
+(unchecked pinning; the advisory-lock connection and run rows leaking on early setup
+failures) and the medium ones (unverified survivor cleanup, cleanup errors masking the
+primary error, blocking calls inside timed stages, an ambiguous regression test) were fixed
+before the smoke test.
+
+**Unresolved anomaly (environment, not a method change).** The smoke runs showed occasional
+requests that receive no response head until the client's 60 s timeout, in **both** arms
+(direct and through the gateway), which matches the 47 unexplained client-side failures of the
+M1 run. A time-boxed reproduction outside the harness isolated it to the mock server run as
+uvicorn with 4 worker processes on Windows after idle gaps: 8 concurrent streaming requests
+every 5 s for 10 rounds stalled 8/80 (and 9/80 with a 75 s server keep-alive, so it is not the
+client/server keep-alive race) with 4 workers, and 0/80 with 1 worker; continuous load
+(16 concurrent, 45 s, ≈ 49 k requests) stalled 0 with either. A second reproduction matches the
+concurrent-streams stage, where the gateway reuses pooled upstream connections that sat idle
+between stages: a plain httpx client that fills its pool with 64 requests, idles 10 s and then
+opens 50 slow streams (100 tokens at 50 ms) stalled 49/150 streams with the 4-worker mock and
+0/150 with 1 worker (the same 50 streams without the idle pool: 0/150 with either). The root
+cause inside uvicorn's Windows multi-worker socket handling was not established within the
+time box. **Consequence, recorded before the full pair was run:** the 500-stream completion
+count (NF-3 streams) is confounded by this mock artefact in both arms and is reported with that
+caveat; it is not evidence about the gateway either way. The primary metric and the latency
+cells use successful requests only and are unaffected; their failure counts are reported. The protocol's
+4-worker mock is kept so both arms stay comparable with each other and with M1; failed
+requests are excluded from latency percentiles and reported per cell and arm with their type,
+as pre-registered. They can make NF-3 checks fail in either arm for a reason outside the
+gateway, and the report says so where it happens.
+
+The gateway arm now uses a harness-owned alias whose deployment is identical to the seeded
+`mock/echo` (same upstream model, tier, region, limits and prices) except that its endpoint is
+the run's mock port; the streaming alias likewise. Both arms of the pair use the same harness,
+so the before/after comparison is unaffected. A shortened end-to-end smoke test of both arms
+(throughput, streaming, comparison and cleanup) passed before the full pair was started.
