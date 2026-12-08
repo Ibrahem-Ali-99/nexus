@@ -6,7 +6,7 @@ criteria concrete and are not weakened afterwards. If a check cannot be run, it 
 
 | # | Roadmap criterion | Check | Evidence |
 |---|---|---|---|
-| A1 | OpenAI SDK unmodified against the mock | The official `openai` Python SDK (pinned dev dependency) is used with only `base_url`/`api_key` changed. It must pass non-stream, stream, stream with `include_usage`, an error mapping (429 → `RateLimitError`) and an unknown-model case (→ 422 `no_eligible_model`), against a real uvicorn gateway and the mock. | `tests/integration/test_openai_sdk.py` |
+| A1 | OpenAI SDK unmodified against the mock | The official `openai` Python SDK (pinned dev dependency) is used with only `base_url`/`api_key` changed. It must pass non-stream, stream, stream with `include_usage`, an error mapping (429 → `RateLimitError`) and an unknown-model case (→ 422 `no_eligible_model`), against a real uvicorn gateway and the mock. | `tests/integration/test_stack.py` (`test_openai_sdk_*`; corrected path, 2026-12-08) |
 | A2 | OpenAI SDK against local Ollama/vLLM | Same SDK, non-stream and stream against a local Ollama chat model. This needs a local model; if none is available, the check is reported as not verified. | manual run log in the M1 report |
 | A3 | Cancel propagates (GW-8) | A client disconnecting mid-stream causes the gateway to close the upstream connection. The mock records the disconnect, and the usage row is written with `status='cancelled'` and `usage_estimated=true`. | integration test |
 | A4 | Streamed usage recorded (GW-9, PV-6) | A stream without `include_usage` gets no usage chunk downstream, yet the ledger row carries the provider-reported tokens (`usage_estimated=false`). A mid-stream drop gives an SSE error event and an estimated usage row. | integration tests |

@@ -4,7 +4,7 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 
 ## Current phase
 
-**M0, the time-boxed M2 and M2b are complete (2026-12-07); gate G1 is FAIL; no further milestone is authorised.** Do not start M1 or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
+**M0, M2, M2b (gate G1: FAIL) and M1 (gateway vertical slice, 2026-12-08) are complete; no further milestone is authorised.** Do not start M3a or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
 
 ## Document map
 
@@ -41,4 +41,8 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 - `uv run python scripts/check.py [--fast]`: run the quality gate (format, lint, strict mypy, import contracts, tests with coverage, and pip-audit unless `--fast`).
 - `uv run python scripts/fetch_llmrouterbench.py` and `uv run python scripts/fetch_embedding_model.py`: fetch the pinned, SHA-256-verified data and model.
 - `uv run python -m nexus.evaluation.m2 [--cost-policy as_recorded]`: run the pre-registered M2 experiment. It refuses dirty trees and writes to `benchmarks/results/<run-id>/`.
+- `uv run python -m nexus.store.migrate`: apply migrations and the registry seed (needs `NEXUS_OWNER_DATABASE_URL`, `NEXUS_APP_DB_PASSWORD`).
+- `uv run python -m nexus.serve`: run the gateway (and the loopback admin API); `uv run python -m nexus.providers.mock --port 9100` runs the mock provider.
+- `uv run --env-file <env> python scripts/check.py`: with `NEXUS_DATABASE_URL`/`NEXUS_OWNER_DATABASE_URL` set (Compose Postgres + PgBouncer), the integration and isolation suites run too; without them they are skipped.
+- `uv run --env-file <env> python scripts/bench_overhead.py`: the pre-registered M1 overhead benchmark (refuses dirty trees; writes `benchmarks/results/m1-overhead-*`).
 - `uv run python scripts/fetch_autobench.py` then `uv run python -m nexus.evaluation.m2b`: fetch the second suite and run the pre-registered M2b experiments (both suites; suite 1 must reproduce the committed M2 run exactly).

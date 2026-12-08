@@ -16,6 +16,14 @@ STEPS: list[tuple[str, list[str]]] = [
     ("types", ["mypy"]),
     ("import contracts", ["lint-imports"]),
     ("tests", ["pytest", "--cov", "--cov-report=term", "-q"]),
+    # A11 / CLAUDE.md: >= 85 % line coverage on each of the core packages.
+    *(
+        (
+            f"coverage {package}",
+            ["coverage", "report", f"--include=src/nexus/{package}/*", "--fail-under=85"],
+        )
+        for package in ("routing", "policy", "metering")
+    ),
 ]
 AUDIT: tuple[str, list[str]] = (
     "dependency audit",

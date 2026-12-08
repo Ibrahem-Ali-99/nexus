@@ -4,8 +4,10 @@ Self-hostable LLM gateway whose core is a constraint-aware, evaluation-driven mo
 Start with [docs/PROJECT_VISION.md](docs/PROJECT_VISION.md); project rules are in [CLAUDE.md](CLAUDE.md).
 
 **Status:** M0 (foundation) complete; M2 (offline routing lab) and M2b (second G1 suite and
-validation completion) complete. **Gate G1: FAIL** (MEASURED, see below).
-There is no gateway yet. Every number in this repository is labelled **TARGET** or **MEASURED**;
+validation completion) complete. **Gate G1: FAIL** (MEASURED, see below). M1 (gateway vertical
+slice with tenancy foundations) complete: an OpenAI-compatible `chat/completions` gateway with
+static constraint routing, forced-RLS Postgres tenancy, usage ledger and graceful drain.
+Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).
 
 **First MEASURED routing result** (one public suite, LLMRouterBench; method validation on older
@@ -18,6 +20,14 @@ Under per-family quality floors the router certifies nothing but the reference m
 Details, caveats and run links: [benchmarks/README.md](benchmarks/README.md#results); run
 artefacts: [`m2-impute_median-20261207T165811Z-ce57f907`](benchmarks/results/m2-impute_median-20261207T165811Z-ce57f907/),
 [`m2b-20261207T184749Z-a6f77ec3`](benchmarks/results/m2b-20261207T184749Z-a6f77ec3/).
+
+**M1 gateway overhead** (MEASURED on one Windows development host, mock upstream, gateway pinned
+to 4 logical CPUs; [protocol](benchmarks/protocols/m1_overhead.md),
+[run artefact](benchmarks/results/m1-overhead-20261208T092337Z-b528b6b0/)): small non-streaming
+requests at concurrency 1 add p50 1.38 ms / p99 1.85 ms (targets ≤ 5 / ≤ 20 ms); 711 RPS at
+concurrency 64 with 0 errors (target ≥ 300); 500/500 concurrent streams completed. Streaming
+overhead grows with the number of chunks (p50 +14.8 ms for a 256-token stream at concurrency 1)
+and is the first optimisation target.
 
 ## Requirements
 

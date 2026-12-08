@@ -101,7 +101,7 @@ Format: lightweight ADRs. Status ∈ Proposed · Accepted · Superseded. All are
 | U-09 | Admin identity provider | Keycloak (self-host), Auth0, cloud IdP | Post-MVP (OIDC is P2) | Deployment target |
 | U-10 | Default quality-constraint semantics | Aggregate vs per-request | After E4 | Experiment |
 | U-11 | ClickHouse adoption threshold | Exact numbers in ARCHITECTURE §11 | P2 deployment | Load tests |
-| U-12 | Data-plane rewrite | Keep Python vs Go/Rust | After M1 benchmark | NF-1 |
+| U-12 | Data-plane rewrite | Keep Python vs Go/Rust | After M1 benchmark | NF-1 — **input recorded 2026-12-08:** NF-1 and NF-3 met in Python (MEASURED, `benchmarks/results/m1-overhead-20261208T092337Z-b528b6b0/`); no rewrite warranted now. Streaming per-chunk overhead is the open cost; optimise in Python first and re-measure before revisiting. |
 | U-13 | Full market review | NotDiamond, Martian, Bifrost, Kong/Envoy AI Gateway, Cloudflare, Helicone | Before external positioning | Research pass |
 | U-14 | Redis vs Valkey | Licence and managed-service availability | Before M1 | **Provisionally Valkey** (BSD-3, protocol-compatible) in the M0 Compose stack; owner may switch with no code impact |
 | U-15 | Terraform vs OpenTofu | Licence | P2 deployment | Owner preference |

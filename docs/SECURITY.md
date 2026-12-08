@@ -165,3 +165,31 @@ Isolation suite (through the real pooler) and egress/privacy property tests on e
 - Within-tenant side channels (cache timing, routing headers) remain; cross-tenant timing leakage via shared provider quotas is acknowledged, not mitigated in MVP.
 - `zdr` tier relies on contractual provider claims that NEXUS cannot verify technically.
 - A compromised gateway process can unwrap DEKs it is authorised for; per-tenant KMS encryption context limits blast radius only where the KMS supports it.
+
+### M1 gateway slice (2026-12-08)
+
+Accepted for M1 and tracked for later milestones; each came out of the M1 independent reviews.
+
+- **Revocation latency.** A revoked key is evicted from the revoking replica's auth cache at
+  once, but other replicas keep it until the auth-cache TTL (default 10 s, max 60 s) expires;
+  cross-replica invalidation (pub/sub) is deferred. A narrow race can also re-cache a key that
+  was being authenticated while it was revoked (same TTL bound).
+- **Superuser schema owner in Compose.** The local stack migrates as the Postgres superuser, so
+  `auth_lookup` (SECURITY DEFINER) runs as a superuser. `migrate` warns; production must use a
+  dedicated non-superuser owner with `BYPASSRLS`.
+- **Partition maintenance.** Monthly partitions exist one month back and twelve ahead; there is
+  no default partition and no scheduled job yet. Rows for a missing month stay spilled on disk
+  until the partition exists. The partition/retention job is a required operational follow-up.
+- **No rate, concurrency or budget limits** (M4). One tenant can occupy the shared upstream
+  connection pool; the pool wait equals the read timeout.
+- **SSRF residuals.** NAT64/6to4/IPv4-compatible IPv6 encodings are not unwrapped;
+  `allow_private_network` is per deployment, not per CIDR; it is operator-only (tenant rows are
+  refused by a CHECK constraint).
+- **Upstream responses** are not size-capped and are passed through with provider fields (e.g.
+  the upstream `model` name). Passthrough `service_tier`/`prompt_cache_key` can change provider
+  billing or caching without NEXUS metering it.
+- **Admin surface.** The dev bootstrap token is single-use but does not expire; `/metrics` and the
+  admin OpenAPI document need no credential (admin port binds to loopback by default).
+- **Unauthenticated readiness** runs a database ping per request; failed key lookups are not
+  negatively cached.
+- **Streaming requests have no trace span** yet (non-streaming requests do).

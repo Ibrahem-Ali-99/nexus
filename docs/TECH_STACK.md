@@ -42,3 +42,21 @@ Legend: **Adopt (MVP)** · **Adopt later** (with trigger) · **Integrate optiona
 - Every dependency needs a one-line justification and licence check in the PR.
 - Hash-pinned lockfiles; 7-day cool-down for non-security updates.
 - Prefer the standard library and a few well-maintained libraries over frameworks.
+
+## M1 runtime dependencies (added 2026-12-07)
+
+Hash-pinned in `uv.lock`; licences read from installed package metadata; `pip-audit --strict`
+clean at the M1 commit.
+
+| Package | Version | Licence | Why |
+|---|---|---|---|
+| fastapi | 0.165.0 | MIT | HTTP API layer (TECH_STACK core choice) |
+| uvicorn | 0.55.0 | BSD-3-Clause | ASGI server; `DrainingServer` subclass for graceful drain |
+| httpx | 0.29.0 | BSD-3-Clause | Upstream egress client (custom DNS-pinned transport, no redirects, no env proxies) |
+| certifi | 2026.11.20 | MPL-2.0 | CA bundle for the egress client (unmodified use; MPL file-level copyleft not triggered) |
+| asyncpg | 0.32.0 | Apache-2.0 | Postgres driver (statement cache off for PgBouncer transaction mode) |
+| prometheus-client | 0.26.0 | Apache-2.0 AND BSD-2-Clause | `/metrics` on the admin port |
+| opentelemetry-api / -sdk / -exporter-otlp-proto-http | 1.45.2 | Apache-2.0 | Traces (OB-1), GenAI semconv pinned to 1.37.0 |
+| openai (dev only) | 3.60.0 | Apache-2.0 | Acceptance tests drive the gateway with the official SDK (A1); not a runtime dependency |
+
+LiteLLM remains excluded (ADR-003).

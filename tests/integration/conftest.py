@@ -12,6 +12,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from pathlib import Path
 
 import asyncpg
 import pytest
@@ -21,15 +22,20 @@ from nexus.store.db import Database
 OWNER_URL = os.environ.get("NEXUS_OWNER_DATABASE_URL")
 APP_URL = os.environ.get("NEXUS_DATABASE_URL")
 
-pytestmark = pytest.mark.integration
+INTEGRATION_DIR = Path(__file__).parent
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    missing = not (OWNER_URL and APP_URL)
+    if missing and os.environ.get("NEXUS_REQUIRE_INTEGRATION") == "1":
+        # The M1 gate and CI must not pass by silently skipping the database suites.
+        msg = "NEXUS_REQUIRE_INTEGRATION=1 but the database URLs are not set"
+        raise pytest.UsageError(msg)
     skip = pytest.mark.skip(reason="NEXUS_DATABASE_URL / NEXUS_OWNER_DATABASE_URL not set")
     for item in items:
-        if "integration" in str(item.fspath):
+        if item.path.is_relative_to(INTEGRATION_DIR):
             item.add_marker(pytest.mark.integration)
-            if not (OWNER_URL and APP_URL):
+            if missing:
                 item.add_marker(skip)
 
 
