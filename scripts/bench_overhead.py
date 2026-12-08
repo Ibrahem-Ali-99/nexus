@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,6 +55,31 @@ class Sample:
     ttfb_ms: float
     status: int
     ok: bool
+    error: str = ""  # exception class (and phase) for failed requests
+
+
+@dataclass(frozen=True)
+class Outcome:
+    latency_ms: float
+    ttfb_ms: float
+    status: int
+    ok: bool
+    error: str = ""
+    detail: dict[str, Any] | None = None
+
+
+def _failure(error: BaseException, phase: str, elapsed_ms: float) -> tuple[str, dict[str, Any]]:
+    root = error
+    while root.__cause__ is not None or root.__context__ is not None:
+        root = root.__cause__ or root.__context__  # type: ignore[assignment]
+    kind = f"{type(error).__module__}.{type(error).__name__}"
+    return f"{type(error).__name__}@{phase}", {
+        "phase": phase,
+        "exception": kind,
+        "root_cause": f"{type(root).__module__}.{type(root).__name__}",
+        "message": str(error)[:200],
+        "elapsed_ms": round(elapsed_ms, 3),
+    }
 
 
 # Process management --------------------------------------------------------------------------
@@ -164,11 +190,13 @@ def _body(profile: str, model: str, *, stream: bool) -> dict[str, Any]:
 
 async def _one(
     client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict[str, Any]
-) -> tuple[float, float, int, bool]:
+) -> Outcome:
     began = time.perf_counter()
     first: float | None = None
+    phase = "connect"
     try:
         async with client.stream("POST", url, headers=headers, json=body) as response:
+            phase = "body"
             data = bytearray()
             async for chunk in response.aiter_bytes():
                 if first is None:
@@ -178,10 +206,26 @@ async def _one(
             ok = response.status_code == 200 and (
                 data.rstrip().endswith(b"data: [DONE]") if body["stream"] else b'"choices"' in data
             )
-            return (end - began) * 1000, ((first or end) - began) * 1000, response.status_code, ok
-    except httpx.HTTPError:
+            error, detail = "", None
+            if not ok:
+                error = f"bad_response@{response.status_code}"
+                detail = {
+                    "phase": "body",
+                    "exception": None,
+                    "status": response.status_code,
+                    "bytes": len(data),
+                    "elapsed_ms": round((end - began) * 1000, 3),
+                }
+            return Outcome(
+                (end - began) * 1000, ((first or end) - began) * 1000, response.status_code, ok,
+                error, detail,
+            )  # fmt: skip
+    except httpx.HTTPError as exc:
         end = time.perf_counter()
-        return (end - began) * 1000, (end - began) * 1000, 0, False
+        if phase == "connect" and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+            phase = "headers"  # connected (or reused a connection) but no response head yet
+        error, detail = _failure(exc, phase, (end - began) * 1000)
+        return Outcome((end - began) * 1000, (end - began) * 1000, 0, False, error, detail)
 
 
 @dataclass
@@ -194,8 +238,8 @@ class Arm:
 
 async def _closed_loop(
     client: httpx.AsyncClient, arm: Arm, body: dict[str, Any], count: int, concurrency: int
-) -> list[tuple[float, float, int, bool]]:
-    results: list[tuple[float, float, int, bool]] = []
+) -> list[Outcome]:
+    results: list[Outcome] = []
     remaining = count
 
     async def worker() -> None:
@@ -208,8 +252,17 @@ async def _closed_loop(
     return results
 
 
+FAILURES: list[dict[str, Any]] = []
+
+
 async def latency_runs(
-    arms: list[Arm], concurrency: int, blocks: int, block_size: int, warmup: int
+    arms: list[Arm],
+    concurrency: int,
+    blocks: int,
+    block_size: int,
+    warmup: int,
+    *,
+    cells: set[tuple[str, bool]] | None = None,
 ) -> list[Sample]:
     samples: list[Sample] = []
     limits = httpx.Limits(
@@ -218,6 +271,8 @@ async def latency_runs(
     async with httpx.AsyncClient(limits=limits, timeout=60) as client:
         for profile in PROFILES:
             for stream in (False, True):
+                if cells is not None and (profile, stream) not in cells:
+                    continue
                 for arm in arms:
                     await _closed_loop(
                         client, arm, _body(profile, arm.model, stream=stream), warmup, concurrency
@@ -225,13 +280,17 @@ async def latency_runs(
                 for block in range(blocks):
                     for arm in arms:  # alternate arms in blocks to cancel drift
                         body = _body(profile, arm.model, stream=stream)
-                        for latency, ttfb, status, ok in await _closed_loop(
-                            client, arm, body, block_size, concurrency
-                        ):
+                        for o in await _closed_loop(client, arm, body, block_size, concurrency):
                             samples.append(
-                                Sample(arm.name, profile, stream, concurrency, block, latency,
-                                       ttfb, status, ok)
+                                Sample(arm.name, profile, stream, concurrency, block,
+                                       o.latency_ms, o.ttfb_ms, o.status, o.ok, o.error)
                             )  # fmt: skip
+                            if o.detail is not None:
+                                FAILURES.append(
+                                    {"test": "latency", "arm": arm.name, "profile": profile,
+                                     "stream": stream, "concurrency": concurrency,
+                                     "block": block, "error": o.error} | o.detail
+                                )  # fmt: skip
                 print(f"  c={concurrency} {profile} stream={stream} done", flush=True)
     return samples
 
@@ -245,6 +304,7 @@ async def throughput(
     body = _body("small", arm.model, stream=False)
     latencies: list[float] = []
     errors = 0
+    failures: list[dict[str, Any]] = []
     async with httpx.AsyncClient(limits=limits, timeout=60) as client:
         stop_at = 0.0
         measuring = False
@@ -252,10 +312,12 @@ async def throughput(
         async def worker() -> None:
             nonlocal errors
             while time.perf_counter() < stop_at:
-                latency, _, _, ok = await _one(client, arm.url, arm.headers, body)
+                outcome = await _one(client, arm.url, arm.headers, body)
                 if measuring:
-                    latencies.append(latency)
-                    errors += 0 if ok else 1
+                    latencies.append(outcome.latency_ms)
+                    if not outcome.ok:
+                        errors += 1
+                        failures.append({"error": outcome.error} | (outcome.detail or {}))
 
         stop_at = time.perf_counter() + warmup_s
         await asyncio.gather(*(worker() for _ in range(concurrency)))
@@ -274,6 +336,7 @@ async def throughput(
         "rps": len(latencies) / elapsed,
         "p50_ms": float(np.percentile(values, 50)) if len(values) else None,
         "p99_ms": float(np.percentile(values, 99)) if len(values) else None,
+        "failures": failures,
     } | ({"latencies": latencies} if keep else {})
 
 
@@ -300,6 +363,8 @@ async def throughput_multi(
     latencies = np.array([v for part in parts for v in part["latencies"]])
     elapsed = max(part["duration_s"] for part in parts)
     (out / f"throughput_{arm.name}.json").write_text(json.dumps(parts), encoding="utf-8")
+    for part in parts:
+        FAILURES.extend({"test": "throughput", "arm": arm.name} | f for f in part["failures"])
     return {
         "arm": arm.name,
         "concurrency": per * LOAD_PROCESSES,
@@ -343,9 +408,12 @@ async def concurrent_streams(arm: Arm, *, streams: int, tokens: int) -> dict[str
         first: float | None = None
         content: list[str] = []
         done = False
+        phase = "connect"
         try:
             async with client.stream("POST", arm.url, headers=arm.headers, json=body) as response:
+                phase = "body"
                 if response.status_code != 200:
+                    FAILURES.append({"test": "streams", "error": f"status@{response.status_code}"})
                     return False, 0.0, 0.0
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
@@ -359,10 +427,14 @@ async def concurrent_streams(arm: Arm, *, streams: int, tokens: int) -> dict[str
                     choices = json.loads(payload).get("choices") or []
                     if choices:
                         content.append(choices[0].get("delta", {}).get("content") or "")
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            error, detail = _failure(exc, phase, (time.perf_counter() - began) * 1000)
+            FAILURES.append({"test": "streams", "error": error} | detail)
             return False, 0.0, 0.0
         end = time.perf_counter()
         ok = done and "".join(content) == expected
+        if not ok:
+            FAILURES.append({"test": "streams", "error": "incomplete_stream", "done": done})
         return ok, ((first or end) - began) * 1000, (end - began) * 1000
 
     async with httpx.AsyncClient(limits=limits, timeout=120) as client:
@@ -529,7 +601,11 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
         msg = "refusing to run on a dirty tree (commit first, or --allow-dirty for a smoke run)"
         raise SystemExit(msg)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    kind = "smoke" if args.smoke or dirty else "m1-overhead"
+    kind = (
+        "smoke"
+        if args.smoke or dirty
+        else ("m1h-streaming" if args.suite == "streaming" else "m1-overhead")
+    )
     # Smoke and dirty-tree runs go to the git-ignored scratch area, never to results/.
     parent = "scratch" if kind == "smoke" else "results"
     out = ROOT / "benchmarks" / parent / f"{kind}-{stamp}-{sha[:8]}"
@@ -553,7 +629,24 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
         env,
         out / "mock.log",
     )  # fmt: skip
-    gateway = _start(["-m", "nexus.serve"], env, out / "gateway.log")
+    gateway_env = dict(env)
+    gateway_source: dict[str, str] = {"src": str(ROOT / "src"), "git_sha": sha}
+    if args.gateway_src is not None:
+        # A baseline gateway from another checkout (same venv and lockfile): its src directory
+        # goes first on sys.path, ahead of the editable install of this checkout.
+        source = Path(args.gateway_src).resolve()
+        gateway_env["PYTHONPATH"] = str(source)
+        checkout = subprocess.run(
+            ["git", "-C", str(source), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()  # fmt: skip
+        gateway_source = {"src": str(source), "git_sha": checkout}
+    resolved = subprocess.run(
+        [sys.executable, "-c", "import nexus, sys; sys.stdout.write(nexus.__file__)"],
+        env=gateway_env, capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    gateway_source["nexus_imported_from"] = resolved
+    gateway = _start(["-m", "nexus.serve"], gateway_env, out / "gateway.log")
     try:
         gw = f"http://127.0.0.1:{args.gateway_port}"
         admin = f"http://127.0.0.1:{args.admin_port}"
@@ -580,10 +673,17 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
                 "mock/echo"),
         ]  # fmt: skip
         blocks, size, warmup = (2, 20, 10) if args.smoke else (10, 200, 200)
+        # m1h_streaming.md: every streaming cell, plus the NF-1 cell as a regression guard.
+        c1_cells = (
+            {(p, True) for p in PROFILES} | {("small", False)}
+            if args.suite == "streaming"
+            else None
+        )
+        c16_cells = {(p, True) for p in PROFILES} if args.suite == "streaming" else None
         print("latency, concurrency 1", flush=True)
-        samples = await latency_runs(arms, 1, blocks, size, warmup)
+        samples = await latency_runs(arms, 1, blocks, size, warmup, cells=c1_cells)
         print("latency, concurrency 16", flush=True)
-        samples += await latency_runs(arms, 16, blocks, size, warmup)
+        samples += await latency_runs(arms, 16, blocks, size, warmup, cells=c16_cells)
         duration, warm = (3.0, 1.0) if args.smoke else (30.0, 5.0)
         print("throughput", flush=True)
         tput = [await throughput_multi(arm, out, warm, duration, other_mask) for arm in arms]
@@ -605,8 +705,19 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
             handle.write(",".join(str(v) for v in asdict(s).values()) + "\n")
     (out / "gateway_metrics.txt").write_text(metrics, encoding="utf-8")
     latency = summarise(samples)
+    with (out / "failures.jsonl").open("w", encoding="utf-8") as handle:
+        for failure in FAILURES:
+            handle.write(json.dumps(failure, sort_keys=True) + "\n")
     summary: dict[str, Any] = {
-        "protocol": "benchmarks/protocols/m1_overhead.md",
+        "protocol": (
+            "benchmarks/protocols/m1h_streaming.md"
+            if args.suite == "streaming"
+            else "benchmarks/protocols/m1_overhead.md"
+        ),
+        "suite": args.suite,
+        "failures_by_type": dict(
+            sorted(Counter(f"{f.get('test')}:{f['error']}" for f in FAILURES).items())
+        ),
         "smoke": kind == "smoke",
         "latency": latency,
         "throughput": tput,
@@ -644,6 +755,7 @@ async def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915 (one linear pr
         "mock": f"uvicorn with {MOCK_WORKERS} workers (both arms)",
         "seed": SEED,
         "bootstrap": BOOTSTRAP,
+        "gateway_source": gateway_source,
     }
     (out / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
     return out
@@ -656,6 +768,13 @@ def main() -> None:
     parser.add_argument("--gateway-port", type=int, default=18080)
     parser.add_argument("--admin-port", type=int, default=18081)
     parser.add_argument("--throughput-worker", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--suite", choices=("full", "streaming"), default="full",
+        help="full = m1_overhead.md; streaming = m1h_streaming.md before/after suite",
+    )  # fmt: skip
+    parser.add_argument(
+        "--gateway-src", help="serve the gateway from this src directory (baseline checkout)"
+    )
     args = parser.parse_args()
     if args.throughput_worker:
         _throughput_worker(args.throughput_worker)
