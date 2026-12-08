@@ -1,0 +1,7 @@
+{"admin_port": 51547, "elapsed_s": 0.0, "gateway_port": 51546, "mock_port": 51548, "run_id": "20261208T143356Z-d907c0", "stage": "setup", "status": "start", "utc": "2026-12-08T14:33:56Z"}
+{"elapsed_s": 2.0, "gateway_pids": [37420, 37448], "stage": "setup", "status": "done", "utc": "2026-12-08T14:33:58Z"}
+{"elapsed_s": 2.2, "stage": "latency_c1", "status": "start", "utc": "2026-12-08T14:33:58Z"}
+{"elapsed_s": 79.7, "stage": "latency_c1", "status": "done", "utc": "2026-12-08T14:35:16Z"}
+{"elapsed_s": 80.0, "stage": "latency_c16", "status": "start", "utc": "2026-12-08T14:35:16Z"}
+{"elapsed_s": 130.6, "stage": "latency_c16", "status": "done", "utc": "2026-12-08T14:36:07Z"}
+{"children_stopped": true, "elapsed_s": 130.9, "stage": "cleanup", "status": "done", "utc": "2026-12-08T14:36:07Z"}
