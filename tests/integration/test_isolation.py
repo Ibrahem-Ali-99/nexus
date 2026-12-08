@@ -16,7 +16,7 @@ from nexus.auth.keys import Peppers, issue_key
 from nexus.metering.ledger import PostgresLedgerStore, RecordRejectedError, UsageRecord
 from nexus.policy.registry import Registry
 from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
-from nexus.store.db import Database
+from nexus.store.db import Database, unavailable_as_error
 from nexus.store.decisions import DecisionReader
 from tests.integration.conftest import APP_URL, Tenants
 
@@ -290,7 +290,8 @@ async def test_auth_lookup_returns_only_the_principal(
     assert set(columns[0].keys()) == {
         "api_key_id", "tenant_id", "project_id", "hash", "pepper_id", "key_floor",
         "tenant_floor", "allowed_regions", "allowed_models", "expires_at", "revoked_at",
-        "tenant_allowed_models",
+        "tenant_allowed_models", "tenant_rpm", "tenant_tpm", "tenant_concurrency",
+        "key_rpm", "key_tpm", "key_concurrency",
     }  # fmt: skip
 
 
@@ -401,6 +402,25 @@ async def test_routes_are_tenant_isolated_and_versions_immutable(
         )
     await store.deactivate(tenants.a, "r")
     assert await store.active(tenants.a) == {}
+
+
+async def test_route_create_maps_data_conflicts_not_to_unavailable(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    """Integrity errors are the caller's problem (409/404), never a 503 'store unavailable'."""
+    store = RouteStore(database, ttl_seconds=0)
+    with pytest.raises(RouteNotFoundError):  # unknown tenant: foreign-key violation
+        await store.create(uuid.uuid4(), "r", ROUTE, visible_aliases=frozenset(), activate=False)
+    # A concurrent writer's version collision surfaces as a conflict, not an outage.
+    with pytest.raises(asyncpg.UniqueViolationError):
+        async with unavailable_as_error():
+            raise asyncpg.UniqueViolationError("duplicate")
+    with pytest.raises(asyncpg.CheckViolationError):  # non-object definitions are refused
+        await owner.execute(
+            "INSERT INTO nexus.route (tenant_id, name, version, definition) "
+            "VALUES ($1, 'arr', 1, '[\"static\"]')",
+            tenants.a,
+        )
 
 
 async def test_route_name_must_not_shadow_an_alias(database: Database, tenants: Tenants) -> None:

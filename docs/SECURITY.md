@@ -239,3 +239,42 @@ Accepted for M1 and tracked for later milestones; each came out of the M1 indepe
   exclusions, ranking); it does not replay egress, provider behaviour or metering.
 - **Route definitions are stored canonically and inline** in each decision record; storage by
   reference to the immutable route version is deferred (ADR-021).
+
+### M4 reliability and budgets (2026-12-08)
+
+- **Constraints across retries and fallbacks.** The fallback chain is the routing decision's
+  ranked list of candidates that already passed the hard-constraint filter (tenant and key
+  allow-lists, privacy tier, tenant and route regions, capabilities, context window); nothing
+  outside it is ever attempted, and each attempt re-checks its egress permit. A concrete alias
+  has no fallback. A request the upstream rejects as invalid (4xx other than 401/403/404/429) is
+  neither retried nor sent elsewhere. Tested with deterministic fakes (privacy-tier and
+  route-region fallbacks never reached, attempt caps) and end to end with a dead provider.
+- **No retry after the first byte (RL-5).** Retries and fallbacks happen only until a
+  provider's response head (streams) or full response (non-streaming); once a stream is
+  relayed, a failure ends it with a structured SSE error event and estimated usage.
+- **Hard budgets fail closed.** Reservations are atomic in Postgres across replicas (ADR-022);
+  when the ledger is unreachable, a tenant with a budget is refused with 503, and only tenants
+  seen without any budget in the last 60 s are served. Reservation rows are never deleted by the
+  application role (audit trail), and settlement is idempotent.
+- **Sweeper scope.** The sweeper finds tenants with expired leases through a `SECURITY DEFINER`
+  function that returns tenant ids only, then settles each tenant's rows inside that tenant's
+  RLS context.
+- **Rate limits are capacity controls, not money controls.** Valkey keys are namespaced by
+  tenant id (keys by tenant and key id); all scopes of a request are checked and taken
+  atomically in one script whose inputs are passed as data. While Valkey is down, limits run
+  per replica at the configured value divided by `NEXUS_REPLICA_COUNT`; a Valkey restart
+  without persistence resets the current minute's counters and concurrency slots (bounded
+  over-admission, never a budget overspend). The Compose Valkey binds to loopback without
+  authentication; production must enable ACLs/TLS (limitation).
+- **Retry storms.** A global retry budget caps retries at about 20 % of the request rate plus a
+  small floor; backoff uses full jitter; a provider 429 marks that deployment `quota_exhausted`
+  for its `retry-after` (capped at 60 s) without opening the error breaker.
+- **Error responses** for limits and budgets are fixed strings (`rate_limit_exceeded` with
+  `retry-after`; `budget_exceeded`, type `insufficient_quota`); scopes, limits and amounts are
+  visible only to the admin API. Metrics carry deployment aliases, outcomes and scope names,
+  never tenant ids.
+- **Limitations.** Breaker and quota state is per replica; the Anthropic adapter (PV-3) and
+  Redis pub/sub cache invalidation are not part of this change; budgets are per tenant only (no
+  per-key or per-project budgets); a provider that ignores `max_tokens` can make the actual
+  cost exceed the reservation (the excess is recorded as spend, so the next reservation sees
+  it — overspend is bounded by one request's excess per concurrent request).

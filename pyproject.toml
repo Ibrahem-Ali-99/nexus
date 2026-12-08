@@ -18,6 +18,7 @@ dependencies = [
     "prometheus-client>=0.21",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "redis>=5",
     "scipy>=1.18.1",
     "tokenizers>=0.23.3",
     "uvicorn>=0.32",
@@ -143,6 +144,12 @@ name = "policy does not depend on providers"
 type = "forbidden"
 source_modules = ["nexus.policy"]
 forbidden_modules = ["nexus.providers", "nexus.pipeline", "nexus.api"]
+
+[[tool.importlinter.contracts]]
+name = "resilience is a pure lower layer (breakers, retry pacing)"
+type = "forbidden"
+source_modules = ["nexus.resilience"]
+forbidden_modules = ["nexus.api", "nexus.pipeline", "nexus.providers", "nexus.routing", "nexus.policy", "nexus.store", "nexus.metering", "nexus.serve", "asyncpg", "httpx", "redis"]
 
 [[tool.importlinter.contracts]]
 name = "store, metering and telemetry are lower layers"

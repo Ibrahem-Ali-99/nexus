@@ -6,10 +6,11 @@ import hashlib
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from nexus.auth.keys import InvalidKeyFormatError, Peppers, parse_key, verify_secret
+from nexus.metering.limits import Limits
 from nexus.store.db import KeyRecord
 from nexus.tiers import PrivacyTier, max_tier
 
@@ -27,6 +28,8 @@ class Principal:
     allowed_regions: tuple[str, ...]
     allowed_models: tuple[str, ...]  # the key's allow-list
     tenant_allowed_models: tuple[str, ...] = ()  # the tenant's allow-list (M3a)
+    tenant_limits: Limits = field(default_factory=Limits)  # M4 rate/concurrency limits (AC-2)
+    key_limits: Limits = field(default_factory=Limits)
 
 
 KeyLookup = Callable[[str], Awaitable[KeyRecord | None]]
@@ -92,6 +95,8 @@ class Authenticator:
             allowed_regions=record.allowed_regions,
             allowed_models=record.allowed_models,
             tenant_allowed_models=record.tenant_allowed_models,
+            tenant_limits=Limits(*record.tenant_limits),
+            key_limits=Limits(*record.key_limits),
         )
         if self._ttl > 0:
             self._cache[cache_key] = (now + self._ttl, principal, record.expires_at)

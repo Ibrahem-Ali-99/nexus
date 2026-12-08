@@ -79,6 +79,20 @@ class Settings(BaseSettings):
     # Partition maintenance and usage retention (13 months is a TARGET default, U-18).
     partition_months_ahead: int = Field(default=12, ge=1, le=60)
     usage_retention_months: int = Field(default=13, ge=1)
+    # M4 reliability and budgets (RL-1..RL-6, AC-2, AC-3). Timeouts: time to the upstream's
+    # response head (streams) and total request time; the output cap is injected upstream when
+    # the client sets none, and bounds the reserved worst case.
+    upstream_ttft_timeout_seconds: float = Field(default=60.0, gt=0.0)
+    upstream_total_timeout_seconds: float = Field(default=600.0, gt=0.0)
+    default_output_cap_tokens: int = Field(default=4096, ge=1)
+    retry_attempts_per_deployment: int = Field(default=2, ge=1, le=5)
+    retry_max_attempts: int = Field(default=4, ge=1, le=10)
+    breaker_open_seconds: float = Field(default=10.0, gt=0.0)
+    # Local rate limits while Redis is down are the configured ones divided by this (RL-6).
+    replica_count: int = Field(default=1, ge=1)
+    budget_sweep_interval_seconds: float = Field(default=30.0, gt=0.0)
+    # A reservation lease outlives the longest request it can cover.
+    budget_lease_margin_seconds: float = Field(default=120.0, ge=0.0)
 
     @field_validator("log_level")
     @classmethod

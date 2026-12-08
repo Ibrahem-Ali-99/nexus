@@ -15,8 +15,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
+import asyncpg
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -32,6 +34,8 @@ from nexus.auth.admin import (
     TenantNotFoundError,
 )
 from nexus.auth.principal import AuthenticationError, Authenticator, Principal
+from nexus.metering.budget import BudgetLedger, BudgetMode
+from nexus.metering.limits import Limits, LimitStore, UnknownKeyError
 from nexus.pipeline import errors
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
@@ -268,6 +272,26 @@ class AllowedModelsRequest(BaseModel):
         return self
 
 
+class BudgetRequest(BaseModel):
+    """A monthly (UTC) budget; ``hard`` rejects, ``soft`` alerts (AC-3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit_usd: Decimal = Field(ge=0, le=Decimal("1e9"), decimal_places=9)
+    mode: BudgetMode = BudgetMode.HARD
+    soft_alert_ratio: Decimal = Field(default=Decimal("0.8"), ge=0, le=1, decimal_places=4)
+
+
+class LimitsRequest(BaseModel):
+    """Per-minute request and token limits and maximum concurrency; null removes one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    requests_per_minute: int | None = Field(default=None, ge=1, le=10_000_000)
+    tokens_per_minute: int | None = Field(default=None, ge=1, le=2_000_000_000)
+    max_concurrency: int | None = Field(default=None, ge=1, le=100_000)
+
+
 class CreatedKeyResponse(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -287,6 +311,8 @@ class AdminServices:
     routes: RouteStore | None = None
     decisions: DecisionReader | None = None
     visible_aliases: Callable[[uuid.UUID], Awaitable[frozenset[str]]] | None = None
+    budgets: BudgetLedger | None = None
+    limits: LimitStore | None = None
 
 
 def create_admin_app(services: AdminServices) -> FastAPI:
@@ -391,6 +417,8 @@ def _add_routing_endpoints(  # noqa: PLR0915 (endpoint definitions only)
 
     @app.post("/admin/v1/tenants/{tenant_id}/routes", status_code=201, dependencies=admin)
     async def create_route(tenant_id: uuid.UUID, body: CreateRouteRequest) -> dict[str, Any]:
+        if body.name.endswith(("/activate", "/deactivate")):  # would be ambiguous in paths
+            raise HTTPException(status_code=422, detail="route name has a reserved suffix")
         aliases = await aliases_of(tenant_id)
         try:
             policy = await route_store().create(
@@ -498,6 +526,77 @@ def _add_routing_endpoints(  # noqa: PLR0915 (endpoint definitions only)
             },
         )
         return Response(status_code=204)
+
+    def budget_ledger() -> BudgetLedger:
+        if services.budgets is None:
+            raise HTTPException(status_code=503, detail="budget ledger not configured")
+        return services.budgets
+
+    def limit_store() -> LimitStore:
+        if services.limits is None:
+            raise HTTPException(status_code=503, detail="limit store not configured")
+        return services.limits
+
+    @app.put("/admin/v1/tenants/{tenant_id}/budget", status_code=204, dependencies=admin)
+    async def set_budget(tenant_id: uuid.UUID, body: BudgetRequest) -> Response:
+        try:
+            await budget_ledger().set_budget(
+                tenant_id, limit_usd=body.limit_usd, mode=body.mode, ratio=body.soft_alert_ratio
+            )
+        except asyncpg.ForeignKeyViolationError as error:
+            raise HTTPException(status_code=404, detail="tenant not found") from error
+        log.info(
+            "tenant budget set",
+            extra={"nexus": {"tenant_id": str(tenant_id), "mode": body.mode.value}},
+        )
+        return Response(status_code=204)
+
+    @app.get("/admin/v1/tenants/{tenant_id}/budget", dependencies=admin)
+    async def get_budget(tenant_id: uuid.UUID) -> dict[str, Any]:
+        view = await budget_ledger().view(tenant_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="no budget")
+        return {
+            "period_start": view.period_start.isoformat(),
+            "limit_usd": str(view.limit_usd),
+            "mode": view.mode.value,
+            "soft_alert_ratio": str(view.soft_alert_ratio),
+            "reserved_usd": str(view.reserved),
+            "spent_usd": str(view.spent),
+            "headroom_usd": str(max(view.limit_usd - view.spent - view.reserved, Decimal(0))),
+        }
+
+    async def put_limits(
+        tenant_id: uuid.UUID, api_key_id: uuid.UUID | None, body: LimitsRequest
+    ) -> Response:
+        try:
+            await limit_store().set(
+                tenant_id,
+                api_key_id,
+                Limits(body.requests_per_minute, body.tokens_per_minute, body.max_concurrency),
+            )
+        except UnknownKeyError as error:
+            raise HTTPException(status_code=404, detail="key not found") from error
+        except asyncpg.ForeignKeyViolationError as error:
+            raise HTTPException(status_code=404, detail="tenant not found") from error
+        services.authenticator.invalidate_tenant(tenant_id)
+        log.info(
+            "rate limits set",
+            extra={"nexus": {"tenant_id": str(tenant_id), "key": api_key_id is not None}},
+        )
+        return Response(status_code=204)
+
+    @app.put("/admin/v1/tenants/{tenant_id}/limits", status_code=204, dependencies=admin)
+    async def set_tenant_limits(tenant_id: uuid.UUID, body: LimitsRequest) -> Response:
+        return await put_limits(tenant_id, None, body)
+
+    @app.put(
+        "/admin/v1/tenants/{tenant_id}/keys/{key_id}/limits", status_code=204, dependencies=admin
+    )
+    async def set_key_limits(
+        tenant_id: uuid.UUID, key_id: uuid.UUID, body: LimitsRequest
+    ) -> Response:
+        return await put_limits(tenant_id, key_id, body)
 
     @app.get("/admin/v1/tenants/{tenant_id}/decisions/{request_id}", dependencies=admin)
     async def get_decision(tenant_id: uuid.UUID, request_id: uuid.UUID) -> dict[str, Any]:

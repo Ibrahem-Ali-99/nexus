@@ -68,6 +68,9 @@ async def database() -> AsyncIterator[Database]:
 
 
 TENANT_TABLES = (
+    "budget_reservation",
+    "budget",
+    "rate_limit",
     "route_active",
     "route",
     "routing_decision",

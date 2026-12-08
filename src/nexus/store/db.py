@@ -35,6 +35,9 @@ async def unavailable_as_error() -> AsyncIterator[None]:
     """Translate driver and network failures into :class:`StoreUnavailableError`."""
     try:
         yield
+    except asyncpg.IntegrityConstraintViolationError:
+        # A data conflict (unique, foreign key, check) is the caller's to handle, not an outage.
+        raise
     except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
         raise StoreUnavailableError(type(error).__name__) from error
 
@@ -55,6 +58,9 @@ class KeyRecord:
     expires_at: datetime | None
     revoked_at: datetime | None
     tenant_allowed_models: tuple[str, ...] = ()
+    # M4 rate limits (None = no limit): requests/min, tokens/min, max concurrency.
+    tenant_limits: tuple[int | None, int | None, int | None] = (None, None, None)
+    key_limits: tuple[int | None, int | None, int | None] = (None, None, None)
 
 
 class Database:
@@ -111,6 +117,8 @@ class Database:
             expires_at=row["expires_at"],
             revoked_at=row["revoked_at"],
             tenant_allowed_models=tuple(row["tenant_allowed_models"]),
+            tenant_limits=(row["tenant_rpm"], row["tenant_tpm"], row["tenant_concurrency"]),
+            key_limits=(row["key_rpm"], row["key_tpm"], row["key_concurrency"]),
         )
 
     async def ping(self) -> bool:

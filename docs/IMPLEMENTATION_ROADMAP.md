@@ -136,7 +136,7 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 ### M3a implementation (2026-12-08)
 
 **Scope delivered** (requirement IDs in brackets):
-- One pure selection function, `nexus.policy.selection.select_model`, for routes and concrete aliases. It applies the hard-constraint filter: tenant allow-list, key allow-list, privacy tier, tenant regions, route regions, capabilities, context window and price [RT-3a, TN-2, TN-6]. A deterministic strategy then orders only the eligible candidates [RT-1]. A choice outside the eligible set fails closed with 422 [ADR-013].
+- One pure selection function, `nexus.policy.selection.select_model`, for routes and concrete aliases. It applies the hard-constraint filter: tenant allow-list, key allow-list, privacy tier, tenant regions, route regions, capabilities, context window and price [RT-3a, TN-2, TN-6]. A deterministic strategy then orders only the eligible candidates [RT-1]. A choice outside the eligible set fails closed with 503 (an internal fault) [ADR-013].
 - Strategies:
   - `static`: first eligible candidate in declared order;
   - `cheapest`: lowest estimated request cost, ties broken by preferred region then declared order;

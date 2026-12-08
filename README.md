@@ -11,6 +11,11 @@ M1 hardening (IPv6 SSRF reach policy, upstream size limits, streaming spans, bat
 relay, partition retention) and **M3a** (deterministic constraint routing: versioned tenant
 routes with `static`/`cheapest`/`rule` strategies, tenant allow-lists, route regions,
 fail-closed selection, replayable decision records retrievable via the admin API) complete.
+**M4** (reliability and budgets) complete: pre-first-byte retries with jittered backoff and a
+retry budget, constraint-preserving fallback chains, per-deployment circuit breakers and
+quota tracking, connect/TTFT/total timeouts, per-tenant and per-key rate and concurrency limits
+(Valkey, local fallback), and hard/soft monthly budgets with atomic per-attempt reservations,
+idempotent settlement and a lease sweeper (Postgres, ADR-022).
 Learned routing is not enabled in production.
 Every number in this repository is labelled **TARGET** or **MEASURED**;
 measured numbers link to an artefact under [benchmarks/results/](benchmarks/results/).

@@ -79,6 +79,7 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
         "t/echo": "mock-echo",
         "t/429": "mock-echo:status=429,retry_after=3",
         "t/long": "mock-echo:tokens=200,tpot=20",
+        "t/down": "mock-echo:status=503",
     }
     # Operator-owned (global) rows: only those may reach a private network (the mock on
     # loopback); tenant-owned rows are refused by a CHECK constraint.
@@ -387,3 +388,248 @@ async def test_route_lifecycle_decision_retrieval_and_replay(live: Live, tenants
         assert r.status_code == 204
         r = await http.get(f"{base}/routes/chat", headers=headers)
         assert [v["active"] for v in r.json()["versions"]] == [True]
+
+
+async def test_admin_route_paths_pagination_and_bounds(live: Live) -> None:
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    client = live.sdk((await live.new_key())["key"])
+    for _ in range(2):
+        await client.chat.completions.create(
+            model="t/echo", messages=[{"role": "user", "content": "x"}], max_tokens=1
+        )
+    async with httpx.AsyncClient() as http:
+        for _ in range(100):
+            r = await http.get(f"{base}/decisions?limit=2", headers=headers)
+            if len(r.json()["decisions"]) == 2:
+                break
+            await anyio.sleep(0.05)
+        # Keyset pagination continues past the newest record without skipping or repeating.
+        r = await http.get(f"{base}/decisions?limit=2", headers=headers)
+        first = r.json()["decisions"]
+        r = await http.get(
+            f"{base}/decisions",
+            headers=headers,
+            params={"limit": 1, "before": first[0]["ts"], "before_id": first[0]["request_id"]},
+        )
+        assert r.json()["decisions"][0]["request_id"] == first[1]["request_id"]
+        r = await http.get(f"{base}/decisions?before_id={first[0]['request_id']}", headers=headers)
+        assert r.status_code == 422
+        # Route names may contain "/"; reserved suffixes and out-of-range versions are refused.
+        slash = {"strategy": "static", "candidates": ["t/echo"]}
+        r = await http.post(
+            f"{base}/routes", headers=headers, json={"name": "team/chat", "definition": slash}
+        )
+        assert r.status_code == 201
+        r = await http.post(
+            f"{base}/routes/team/chat/activate", headers=headers, json={"version": 1}
+        )
+        assert r.status_code == 204
+        r = await http.get(f"{base}/routes/team/chat", headers=headers)
+        assert [v["active"] for v in r.json()["versions"]] == [True]
+        r = await http.post(f"{base}/routes/team/chat/deactivate", headers=headers)
+        assert r.status_code == 204
+        r = await http.post(
+            f"{base}/routes", headers=headers, json={"name": "x/activate", "definition": slash}
+        )
+        assert r.status_code == 422
+        r = await http.post(
+            f"{base}/routes/team/chat/activate", headers=headers, json={"version": 2**31}
+        )
+        assert r.status_code == 422
+        r = await http.get(f"{base}/routes/bad name", headers=headers)
+        assert r.status_code == 404
+
+
+def _evidence(name: str, data: dict[str, object]) -> None:
+    """With NEXUS_M4_EVIDENCE=<dir>, write the measured values of a fault-injection test as a
+    JSON artefact (git SHA, host, Python) so reported numbers link to a run."""
+    target = os.environ.get("NEXUS_M4_EVIDENCE")
+    if not target:
+        return
+    import json  # noqa: PLC0415
+    import platform  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 (developer tool on PATH, fixed arguments)
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    dirty = bool(
+        subprocess.run(
+            ["git", "status", "--porcelain"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    )
+    path = Path(target)
+    path.mkdir(parents=True, exist_ok=True)
+    record = {
+        "test": name,
+        "git_sha": sha,
+        "dirty_tree": dirty,
+        "host": {"system": platform.platform(), "processor": platform.processor(),
+                 "cpus": os.cpu_count(), "python": platform.python_version()},
+        "measured": data,
+    }  # fmt: skip
+    (path / f"{name}.json").write_text(json.dumps(record, indent=2, default=str))
+
+
+async def test_provider_outage_under_load_falls_back_without_relaxing_constraints(
+    live: Live,
+) -> None:
+    """AC criterion 3 (local, mock providers): one provider fully down; every request has an
+    eligible fallback. Success must be >= 99 % and every answer must come from an eligible
+    deployment; the breaker should stop sending traffic to the dead provider."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    definition = {"strategy": "static", "candidates": ["t/down", "t/echo"]}
+    async with httpx.AsyncClient() as http:
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json={"name": "ha", "definition": definition, "activate": True},
+        )
+        assert r.status_code == 201
+    client = live.sdk((await live.new_key())["key"])
+    semaphore = asyncio.Semaphore(16)
+
+    async def one(i: int) -> str | None:
+        async with semaphore:
+            try:
+                raw = await client.chat.completions.with_raw_response.create(
+                    model="ha",
+                    messages=[{"role": "user", "content": f"q{i}"}],
+                    max_tokens=2,
+                    stream=bool(i % 2),
+                )
+            except openai.APIError:
+                return None
+            if i % 2:
+                async for _ in raw.parse():
+                    pass
+            return raw.headers["x-nexus-model"]
+
+    served = await asyncio.gather(*(one(i) for i in range(200)))
+    ok = [model for model in served if model is not None]
+    assert len(ok) / len(served) >= 0.99
+    assert set(ok) == {"t/echo"}  # only eligible deployments ever answered
+    dead_attempts = sum(
+        1 for body in live.observed.bodies if body.get("model") == "mock-echo:status=503"
+    )
+    # Without a breaker every request would try t/down twice (400 calls).
+    _evidence(
+        "provider_outage",
+        {
+            "requests": len(served),
+            "succeeded": len(ok),
+            "success_ratio": len(ok) / len(served),
+            "served_by": sorted(set(ok)),
+            "attempts_to_dead_provider": dead_attempts,
+            "attempts_without_breaker_would_be": 2 * len(served),
+            "concurrency": 16,
+            "streaming_share": 0.5,
+        },
+    )
+    assert dead_attempts < 100
+    metrics = live.runtime.gateway.metrics
+    assert metrics.breaker.labels("t/down", "open")._value.get() >= 1
+
+
+async def test_hard_budget_holds_under_concurrency_and_reconciles_exactly(live: Live) -> None:
+    """AC criterion 4 (local): concurrent requests compete for one hard budget; after the run
+    nothing stays reserved and the ledger's spend equals the sum of the durable usage costs."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    async with httpx.AsyncClient() as http:
+        r = await http.put(
+            f"{base}/budget", headers=headers, json={"limit_usd": "0.0005", "mode": "hard"}
+        )
+        assert r.status_code == 204
+    client = live.sdk((await live.new_key())["key"])
+
+    async def one(i: int) -> str:
+        try:
+            raw = await client.chat.completions.with_raw_response.create(
+                model="t/echo",
+                messages=[{"role": "user", "content": "x" * 40}],
+                max_tokens=8,
+                stream=bool(i % 2),
+            )
+            if i % 2:
+                async for _ in raw.parse():
+                    pass
+        except openai.RateLimitError as error:
+            return str(error.code)
+        return "ok"
+
+    outcomes = await asyncio.gather(*(one(i) for i in range(60)))
+    assert {"ok", "budget_exceeded"} == set(outcomes)
+    await live.runtime.gateway.pipeline.aclose()
+    async with httpx.AsyncClient() as http:
+        r = await http.get(f"{base}/budget", headers=headers)
+        budget = r.json()
+    assert Decimal(budget["reserved_usd"]) == 0
+    assert Decimal(budget["spent_usd"]) <= Decimal(budget["limit_usd"])
+    with anyio.fail_after(10):
+        while True:
+            logged = await live.owner.fetchval(
+                "SELECT coalesce(sum(cost_usd), 0) FROM nexus.request_log "
+                "WHERE tenant_id = $1 AND status = 'ok'",
+                live.tenant,
+            )
+            count = await live.owner.fetchval(
+                "SELECT count(*) FROM nexus.request_log WHERE tenant_id = $1", live.tenant
+            )
+            if count >= len(outcomes):
+                break
+            await anyio.sleep(0.05)
+    _evidence(
+        "budget_race",
+        {
+            "requests": len(outcomes),
+            "admitted": outcomes.count("ok"),
+            "budget_exceeded": outcomes.count("budget_exceeded"),
+            "limit_usd": budget["limit_usd"],
+            "spent_usd": budget["spent_usd"],
+            "reserved_usd_after": budget["reserved_usd"],
+            "sum_request_log_cost_usd": str(logged),
+        },
+    )
+    assert Decimal(budget["spent_usd"]) == logged  # exact reconciliation, no structural drift
+    open_rows = await live.owner.fetchval(
+        "SELECT count(*) FROM nexus.budget_reservation WHERE tenant_id = $1 AND state = 'reserved'",
+        live.tenant,
+    )
+    assert open_rows == 0
+
+
+async def test_admin_limits_apply_to_the_key(live: Live) -> None:
+    key = await live.new_key()
+    async with httpx.AsyncClient() as http:
+        r = await http.put(
+            f"{live.admin}/admin/v1/tenants/{live.tenant}/keys/{key['id']}/limits",
+            headers=live.admin_headers(),
+            json={"requests_per_minute": 2},
+        )
+        assert r.status_code == 204
+        r = await http.put(
+            f"{live.admin}/admin/v1/tenants/{live.tenant}/keys/{uuid.uuid4()}/limits",
+            headers=live.admin_headers(),
+            json={"requests_per_minute": 2},
+        )
+        assert r.status_code == 404
+    client = live.sdk(key["key"])
+    for _ in range(2):
+        await client.chat.completions.create(
+            model="t/echo", messages=[{"role": "user", "content": "x"}], max_tokens=1
+        )
+    with pytest.raises(openai.RateLimitError) as limited:
+        await client.chat.completions.create(
+            model="t/echo", messages=[{"role": "user", "content": "x"}], max_tokens=1
+        )
+    assert limited.value.code == "rate_limit_exceeded"
+    assert int(limited.value.response.headers["retry-after"]) >= 1

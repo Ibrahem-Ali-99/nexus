@@ -15,18 +15,27 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 import anyio
 from opentelemetry import trace
 
 from nexus.auth.principal import Principal
+from nexus.metering.budget import (
+    BudgetLedger,
+    BudgetUnavailableError,
+    Reservation,
+    ReserveStatus,
+    input_token_bound,
+    worst_case_cost,
+)
 from nexus.metering.cost import cost_usd, estimate_text_tokens, message_characters
 from nexus.metering.ledger import DecisionRecord, UsageRecord
+from nexus.metering.limits import LimitKind, RateLimiter, Scope, Slot
 from nexus.pipeline import errors
 from nexus.pipeline.drain import Drain
 from nexus.pipeline.errors import GatewayError
@@ -45,6 +54,15 @@ from nexus.providers.types import (
     UpstreamStream,
     Usage,
 )
+from nexus.resilience.health import (
+    Availability,
+    BreakerState,
+    HealthTracker,
+    RetryBudget,
+    RetryConfig,
+    backoff_delay,
+)
+from nexus.store.db import StoreUnavailableError
 from nexus.telemetry import tracing
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
@@ -108,6 +126,36 @@ class Prepared:
     permit: EgressPermit
     decision: DecisionRecord
     input_characters: int
+    # M4: the eligible fallback chain (chosen first), what the egress permit re-checks for each
+    # attempt, the reservation of the attempt in flight and the concurrency slot held.
+    candidates: tuple[Deployment, ...] = ()
+    classification: PrivacyTier = PrivacyTier.PUBLIC
+    regions: tuple[str, ...] = ()
+    input_bound: int = 0
+    attempt: int = 0
+    reservation: Reservation | None = None
+    slot: Slot | None = None
+
+
+_T = TypeVar("_T")
+
+
+@dataclass
+class _Chain:
+    """State of one request's fallback chain."""
+
+    deadline: float  # perf_counter time by which every attempt and wait must end
+    last_upstream: UpstreamError | None = None
+    last_gateway: GatewayError | None = None
+    budget_refused: bool = False
+
+    def remaining(self) -> float:
+        return self.deadline - time.perf_counter()
+
+
+@dataclass(frozen=True)
+class _Value[V]:
+    value: V
 
 
 @dataclass(frozen=True)
@@ -147,7 +195,25 @@ class ChatPipeline:
         drain: Drain,
         secret: Callable[[str], str | None],
         heartbeat_seconds: float,
+        budget: BudgetLedger | None = None,
+        limiter: RateLimiter | None = None,
+        health: HealthTracker | None = None,
+        retry: RetryConfig | None = None,
+        output_cap: int = 4096,
+        ttft_timeout_seconds: float = 60.0,
+        total_timeout_seconds: float = 600.0,
     ) -> None:
+        self._budget = budget
+        self._limiter = limiter
+        self._health = health or HealthTracker(
+            on_transition=lambda name, state: metrics.breaker.labels(name, state.value).inc()
+        )
+        self._retry = retry or RetryConfig()
+        self._retry_budget = RetryBudget(self._retry)
+        self._output_cap = output_cap
+        self._ttft_timeout = ttft_timeout_seconds
+        self._total_timeout = total_timeout_seconds
+        self._background: set[asyncio.Task[None]] = set()
         self._registry = registry
         self._routes = routes
         self._adapters = adapters
@@ -165,8 +231,10 @@ class ChatPipeline:
         model = body.get("model") if isinstance(body, dict) else None
         stream = bool(body.get("stream")) if isinstance(body, dict) else False
         decision: DecisionRecord | None = None
+        slot: Slot | None = None
         try:
             request = parse_chat_request(body)
+            slot = await self._admit(principal, request)
             classification = effective_classification(
                 principal.classification_floor, request.requested_classification
             )
@@ -209,7 +277,14 @@ class ChatPipeline:
             deployment = deployments[routed.chosen]
             regions = _effective_regions(principal.allowed_regions, selection)
             permit = self._permit(deployment, classification, regions)
+            fallbacks = tuple(
+                deployments[name]
+                for name in routed.ranked
+                if name != routed.chosen and name in deployments
+            )
         except GatewayError as error:
+            if slot is not None:
+                self._spawn(self._release(slot))
             self._record_rejection(
                 principal=principal,
                 request_id=request_id,
@@ -221,6 +296,11 @@ class ChatPipeline:
                 decision=decision,
             )
             raise
+        except BaseException:
+            # A store outage (mapped to 503 by the API) or a cancellation: never keep the slot.
+            if slot is not None:
+                self._spawn(self._release(slot))
+            raise
         return Prepared(
             request_id=request_id,
             started=started,
@@ -231,6 +311,11 @@ class ChatPipeline:
             permit=permit,
             decision=decision,
             input_characters=characters,
+            candidates=(deployment, *fallbacks),
+            classification=classification,
+            regions=regions,
+            input_bound=input_token_bound(request.upstream_body),
+            slot=slot,
         )
 
     @staticmethod
@@ -255,6 +340,284 @@ class ChatPipeline:
             # A strategy returned a model that failed a hard constraint: a bug. Fail closed.
             log.error("routing chose an ineligible model", extra={"nexus": {"model": str(error)}})
             raise errors.service_unavailable() from error
+
+    # M4: admission, attempts, reservations ------------------------------------------------
+    async def _admit(self, principal: Principal, request: ChatRequest) -> Slot | None:
+        """Per-tenant and per-key rate/concurrency limits, before any expensive stage (AC-2)."""
+        if self._limiter is None:
+            return None
+        tokens = estimate_text_tokens(message_characters(request.upstream_body.get("messages"))) + (
+            request.requested_output_tokens or self._output_cap
+        )
+        tenant = str(principal.tenant_id)
+        admission = await self._limiter.admit(
+            [
+                Scope("tenant", tenant, principal.tenant_limits),
+                Scope("key", f"{tenant}:{principal.api_key_id}", principal.key_limits),
+            ],
+            tokens=tokens,
+        )
+        if not admission.allowed:
+            self._metrics.limited.labels(admission.scope or "", str(admission.kind)).inc()
+            if admission.kind is LimitKind.TOO_LARGE:
+                raise errors.request_exceeds_token_limit()  # waiting would never help
+            raise errors.limit_exceeded(admission.retry_after)
+        return admission.slot
+
+    async def _release(self, slot: Slot | None) -> None:
+        if self._limiter is not None and slot is not None:
+            await self._limiter.release(slot)
+
+    def _spawn(self, work: Awaitable[None]) -> asyncio.Task[None]:
+        """Run bookkeeping that must outlive a cancelled request (settlement, slot release)."""
+
+        async def run() -> None:
+            await work
+
+        task = asyncio.create_task(run())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
+
+    async def _close_request(
+        self, reservation: Reservation | None, cost: Decimal, slot: Slot | None
+    ) -> None:
+        try:
+            await self._settle(reservation, cost)
+        finally:
+            await self._release(slot)
+
+    async def aclose(self) -> None:
+        """Wait for pending settlements and releases (graceful shutdown)."""
+        while self._background:
+            # Take the batch out first: awaiting finished tasks does not yield to the loop, so
+            # their done-callbacks would never get to empty the set.
+            pending = list(self._background)
+            self._background.difference_update(pending)
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def _upstream_body(self, prepared: Prepared, deployment: Deployment) -> dict[str, Any]:
+        """The client's body with the output cap injected when the client gave none, so the
+        reserved worst case bounds the billed output (ADR-017)."""
+        body = prepared.request.upstream_body
+        if prepared.request.requested_output_tokens:
+            return body
+        return body | {"max_tokens": self._output_tokens(prepared, deployment)}
+
+    def _output_tokens(self, prepared: Prepared, deployment: Deployment) -> int:
+        """The per-choice output cap (what is sent upstream as ``max_tokens``)."""
+        requested = prepared.request.requested_output_tokens
+        return requested or min(self._output_cap, deployment.max_output_tokens)
+
+    async def _reserve(self, prepared: Prepared, deployment: Deployment) -> Reservation | None:
+        if self._budget is None:
+            return None
+        if deployment.price is None:
+            # The constraint filter excludes unpriced deployments; reaching here is a defect,
+            # and an attempt that cannot be priced cannot be reserved. Fail closed.
+            raise errors.service_unavailable()
+        choices = prepared.request.upstream_body.get("n")
+        amount = worst_case_cost(
+            deployment.price,
+            input_tokens=prepared.input_bound,
+            output_tokens=self._output_tokens(prepared, deployment)
+            * (choices if isinstance(choices, int) and choices > 1 else 1),
+        )
+        budget = self._budget
+        work = asyncio.ensure_future(
+            budget.reserve(
+                prepared.principal.tenant_id,
+                prepared.request_id,
+                prepared.attempt,
+                deployment.id,
+                amount,
+            )
+        )
+        try:
+            # Shielded: a client that disconnects mid-reservation must not leave a committed
+            # reservation that nothing settles until its lease expires.
+            reservation = await asyncio.shield(work)
+        except asyncio.CancelledError:
+            self._spawn(self._settle_when_reserved(work))
+            raise
+        except BudgetUnavailableError as error:
+            # Hard budgets fail closed when the ledger is unreachable (RL-6, AC-3).
+            self._metrics.budget.labels("unavailable").inc()
+            raise errors.service_unavailable() from error
+        self._metrics.budget.labels(reservation.status.value).inc()
+        if reservation.soft_alert:
+            log.warning(
+                "soft budget alert",
+                extra={"nexus": {"tenant_id": str(prepared.principal.tenant_id)}},
+            )
+        return reservation
+
+    async def _settle_when_reserved(self, work: asyncio.Future[Reservation]) -> None:
+        with contextlib.suppress(Exception):
+            await self._settle(await work, Decimal(0))  # nothing was sent upstream
+
+    async def _settle(self, reservation: Reservation | None, actual: Decimal) -> None:
+        if self._budget is None or reservation is None:
+            return
+        if reservation.status is not ReserveStatus.RESERVED:
+            return
+        try:
+            await self._budget.settle(reservation, actual)
+        except StoreUnavailableError:
+            # The reservation row is durable; the sweeper settles it after its lease (AC-3).
+            self._metrics.budget.labels("settle_deferred").inc()
+            log.warning(
+                "budget settlement deferred to the sweeper",
+                extra={"nexus": {"request_id": str(reservation.request_id)}},
+            )
+
+    async def _attempts(
+        self,
+        prepared: Prepared,
+        call: Callable[[Deployment, EgressPermit, dict[str, Any]], Awaitable[_T]],
+        *,
+        timeout: float,
+    ) -> _T:
+        """Run the fallback chain before the first byte reaches the client (RL-1, RL-2, RL-3).
+
+        Every candidate already passed the hard-constraint filter for this request; each attempt
+        re-checks the egress permit and takes its own budget reservation, so retries and
+        fallbacks never relax a constraint or run unreserved. Nothing here runs after the
+        response has started: streams are retried only up to the upstream's response head.
+        ``timeout`` caps each attempt; all attempts and waits together end by the request's
+        total deadline (RL-4).
+        """
+        chain = _Chain(deadline=prepared.started + self._total_timeout)
+        self._retry_budget.deposit()
+        for position, deployment in enumerate(prepared.candidates):
+            if prepared.attempt >= self._retry.max_attempts or chain.remaining() <= 0:
+                break
+            outcome = await self._try_deployment(
+                prepared,
+                call=call,
+                deployment=deployment,
+                position=position,
+                chain=chain,
+                timeout=timeout,
+            )
+            if outcome is not None:
+                return outcome.value
+        if chain.last_upstream is not None:
+            raise chain.last_upstream
+        if chain.budget_refused:
+            raise errors.budget_exceeded()
+        if chain.last_gateway is not None:
+            raise chain.last_gateway
+        raise errors.upstream_unavailable()  # every candidate is transiently excluded
+
+    async def _try_deployment(  # noqa: PLR0912, PLR0915 (one deployment's retry loop)
+        self,
+        prepared: Prepared,
+        *,
+        call: Callable[[Deployment, EgressPermit, dict[str, Any]], Awaitable[_T]],
+        deployment: Deployment,
+        position: int,
+        chain: _Chain,
+        timeout: float,
+    ) -> _Value[_T] | None:
+        """Attempts on one deployment. Returns the result, or None to move on to the next."""
+        config, alias, record = self._retry, deployment.alias, prepared.decision.attempts
+        availability = self._health.availability(alias)  # may claim the half-open probe
+        if availability is not Availability.AVAILABLE:
+            record.append({"model": alias, "outcome": availability.value})
+            return None
+        verdict = False  # True once the breaker has been told how this deployment did
+        try:
+            try:
+                permit = (
+                    prepared.permit
+                    if position == 0
+                    else self._permit(deployment, prepared.classification, prepared.regions)
+                )
+            except GatewayError as error:
+                record.append({"model": alias, "outcome": "unavailable"})
+                chain.last_gateway = error
+                return None
+            body = self._upstream_body(prepared, deployment)
+            tries = 0
+            while True:
+                prepared.attempt += 1
+                reservation = await self._reserve(prepared, deployment)
+                if reservation is not None and reservation.status is ReserveStatus.EXCEEDED:
+                    # AC-4: a candidate whose worst case exceeds the headroom is skipped; no row
+                    # was written, so the attempt number is reused and does not count.
+                    prepared.attempt -= 1
+                    record.append({"model": alias, "outcome": "budget_exceeded"})
+                    chain.budget_refused = True
+                    return None
+                prepared.deployment, prepared.permit = deployment, permit
+                prepared.reservation = reservation
+                try:
+                    async with asyncio.timeout(min(timeout, max(chain.remaining(), 0.0))):
+                        result = await call(deployment, permit, body)
+                except TimeoutError:
+                    failure = UpstreamError(UpstreamErrorKind.TIMEOUT)
+                except UpstreamError as raised:
+                    failure = raised
+                except asyncio.CancelledError:
+                    # Settled in _finish (the caller records the cancel).
+                    record.append({"model": alias, "outcome": "cancelled"})
+                    raise
+                else:
+                    self._health.record_success(alias)
+                    verdict = True
+                    record.append({"model": alias, "outcome": "ok"})
+                    if position or tries:
+                        self._metrics.recovered.labels("fallback" if position else "retry").inc()
+                    return _Value(result)
+                # No response reached the client. Providers do not bill failure responses; a
+                # timeout may have been billed, so it keeps its reserved amount (conservative).
+                # The settlement runs to completion even if the client goes away meanwhile.
+                prepared.reservation = None
+                timed_out = failure.kind is UpstreamErrorKind.TIMEOUT
+                actual = reservation.amount if reservation and timed_out else Decimal(0)
+                await asyncio.shield(self._spawn(self._settle(reservation, actual)))
+                record.append(
+                    {"model": alias, "outcome": failure.kind.value, "status": failure.status}
+                )
+                self._metrics.attempts.labels(alias, failure.kind.value).inc()
+                chain.last_upstream = failure
+                if failure.kind is UpstreamErrorKind.REJECTED:
+                    raise failure  # the upstream refused this request itself: so would others
+                if failure.kind is UpstreamErrorKind.RATE_LIMITED:
+                    self._health.record_quota_exhausted(alias, failure.retry_after)
+                else:
+                    self._health.record_failure(alias)
+                verdict = True
+                tries += 1
+                wait = backoff_delay(tries - 1, config)
+                retriable = failure.kind in {
+                    UpstreamErrorKind.UNAVAILABLE,
+                    UpstreamErrorKind.TIMEOUT,
+                }
+                if (
+                    failure.kind is UpstreamErrorKind.RATE_LIMITED
+                    and failure.retry_after is not None
+                    and failure.retry_after <= config.max_retry_after_seconds
+                ):
+                    retriable, wait = True, failure.retry_after
+                if (
+                    not retriable
+                    or tries >= config.attempts_per_deployment
+                    or prepared.attempt >= config.max_attempts
+                    or wait >= chain.remaining()
+                    or self._health.state(alias) is not BreakerState.CLOSED
+                    or not self._retry_budget.try_spend()
+                ):
+                    return None
+                self._metrics.retries.labels(alias).inc()
+                await asyncio.sleep(wait)  # a short retry-after has expired by now
+                verdict = False
+        finally:
+            if not verdict:
+                # Budget refusal, permit refusal, ledger outage, cancellation or a defect:
+                # no verdict for the breaker, so a claimed half-open probe must be freed.
+                self._health.release_probe(alias)
 
     def _permit(
         self, deployment: Deployment, classification: PrivacyTier, allowed_regions: tuple[str, ...]
@@ -300,9 +663,12 @@ class ChatPipeline:
             _span_request(span, prepared)
             began = time.perf_counter()
             try:
-                completion = await self._adapter(prepared.deployment).complete(
-                    prepared.permit, prepared.request.upstream_body
+                completion = await self._attempts(
+                    prepared,
+                    lambda d, p, b: self._adapter(d).complete(p, b),
+                    timeout=self._total_timeout,
                 )
+                _span_request(span, prepared)  # the deployment that answered
             except UpstreamError as error:
                 outcome.upstream_seconds = time.perf_counter() - began
                 mapped = _map_upstream(error)
@@ -353,9 +719,12 @@ class ChatPipeline:
         _span_request(outcome.span, prepared)
         began = time.perf_counter()
         try:
-            upstream = await self._adapter(prepared.deployment).open_stream(
-                prepared.permit, prepared.request.upstream_body
+            upstream = await self._attempts(
+                prepared,
+                lambda d, p, b: self._adapter(d).open_stream(p, b),
+                timeout=self._ttft_timeout,
             )
+            _span_request(outcome.span, prepared)
         except UpstreamError as error:
             outcome.upstream_seconds = time.perf_counter() - began
             mapped = _map_upstream(error)
@@ -395,6 +764,7 @@ class ChatPipeline:
         self, prepared: Prepared, upstream: UpstreamStream, outcome: _Outcome
     ) -> AsyncGenerator[StreamEvent, None]:
         reader = _UpstreamReader(upstream)
+        deadline = prepared.started + self._total_timeout  # RL-4: total time, mid-stream too
         content_chunks = 0
         finished = False
         wants_usage = prepared.request.client_wants_usage
@@ -408,8 +778,11 @@ class ChatPipeline:
                     # proxies from timing out the connection (GW-10), and a shutdown deadline is
                     # noticed on time rather than at the next chunk (RL-7).
                     while True:
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0:
+                            raise UpstreamError(UpstreamErrorKind.TIMEOUT)
                         try:
-                            async with asyncio.timeout(self._wait_timeout()):
+                            async with asyncio.timeout(min(self._wait_timeout(), remaining)):
                                 items.append(await reader.queue.get())
                             break
                         except TimeoutError:
@@ -456,6 +829,13 @@ class ChatPipeline:
             finished = True
             yield Done()
         except UpstreamError as error:
+            # RL-5: after the first byte there is no retry or fallback; the client gets a
+            # structured error event and is billed for what was produced (GW-9).
+            if error.kind is not UpstreamErrorKind.RATE_LIMITED:
+                self._health.record_failure(prepared.deployment.alias)
+            self._metrics.attempts.labels(
+                prepared.deployment.alias, "stream_" + error.kind.value
+            ).inc()
             outcome.status, outcome.http_status = "upstream_error", 200
             outcome.error_code = "upstream_stream_failed"
             yield Data(_stream_error("upstream_stream_failed", error.kind))
@@ -516,6 +896,16 @@ class ChatPipeline:
             if price is not None
             else Decimal(0)
         )
+        reservation, prepared.reservation = prepared.reservation, None
+        slot, prepared.slot = prepared.slot, None
+        if reservation is not None or slot is not None:
+            # Without provider usage (cancel, mid-stream failure) the provider may still bill
+            # the whole completion, so the budget is charged the reserved worst case; the usage
+            # record keeps the GW-9 estimate (ADR-022).
+            charge = cost
+            if reservation is not None and usage.estimated:
+                charge = max(cost, reservation.amount)
+            self._spawn(self._close_request(reservation, charge, slot))
         latency = time.perf_counter() - prepared.started
         overhead = max(latency - outcome.upstream_seconds - outcome.client_seconds, 0.0)
         alias = prepared.deployment.alias

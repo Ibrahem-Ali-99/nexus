@@ -6,6 +6,7 @@ the caller (SECURITY T17); detailed reasons live only in the decision record.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -107,4 +108,37 @@ def bad_upstream_response() -> GatewayError:
         "server_error",
         "bad_upstream_response",
         "The upstream model returned an invalid response.",
+    )
+
+
+def limit_exceeded(retry_after: float) -> GatewayError:
+    """The caller's own rate or concurrency limit (AC-2), as opposed to an upstream 429."""
+    return GatewayError(
+        429,
+        "rate_limit_error",
+        "rate_limit_exceeded",
+        "Rate or concurrency limit exceeded for this key or tenant; retry later.",
+        headers={"retry-after": str(max(1, math.ceil(retry_after)))},
+    )
+
+
+def budget_exceeded() -> GatewayError:
+    """A hard budget has no headroom for any eligible candidate (AC-3, AC-4; U-17: 429 with the
+    OpenAI ``insufficient_quota`` type, no retry-after because waiting does not help)."""
+    return GatewayError(
+        429,
+        "insufficient_quota",
+        "budget_exceeded",
+        "The budget for this tenant is exhausted.",
+    )
+
+
+def request_exceeds_token_limit() -> GatewayError:
+    """A single request needs more tokens than the tokens-per-minute limit: not retryable."""
+    return GatewayError(
+        400,
+        "invalid_request_error",
+        "tokens_exceed_rate_limit",
+        "This request needs more tokens than the tokens-per-minute limit allows.",
+        "max_tokens",
     )

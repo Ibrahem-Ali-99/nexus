@@ -45,8 +45,9 @@ ON CONFLICT DO NOTHING
 INSERT_DECISION = """
 INSERT INTO nexus.routing_decision (
     request_id, ts, tenant_id, strategy, policy_version, chosen, reason_code,
-    classification_inputs, top_candidates, route, route_version, candidates, inputs
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13::jsonb)
+    classification_inputs, top_candidates, route, route_version, candidates, inputs, attempts
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13::jsonb,
+          $14::jsonb)
 ON CONFLICT DO NOTHING
 """
 
@@ -67,6 +68,9 @@ class DecisionRecord:
     route_version: int | None = None
     candidates: list[dict[str, Any]] = field(default_factory=list)
     inputs: dict[str, Any] = field(default_factory=dict)
+    # M4: every upstream attempt in order ({"model", "outcome", optional "status"}); appended
+    # while the request runs, so it is complete when the record is written at the end.
+    attempts: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,7 @@ class UsageRecord:
             d.route_version,
             json.dumps(d.candidates, sort_keys=True),
             json.dumps(d.inputs, sort_keys=True),
+            json.dumps(d.attempts, sort_keys=True),
         )
 
 

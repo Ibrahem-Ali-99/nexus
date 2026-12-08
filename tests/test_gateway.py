@@ -741,6 +741,24 @@ async def test_an_unparseable_active_route_fails_closed(stack: Stack) -> None:
     assert not stack.observed.bodies
 
 
+async def test_a_refused_egress_permit_fails_closed_with_503(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adversarial: if the permit refuses a deployment the filter let through, nothing leaves."""
+    from nexus.pipeline import chat as chat_module  # noqa: PLC0415
+    from nexus.providers.egress import EgressDeniedError  # noqa: PLC0415
+
+    def refuse(**_: object) -> object:
+        msg = "denied"
+        raise EgressDeniedError(msg)
+
+    monkeypatch.setattr(chat_module, "EgressPermit", refuse)
+    r = await _post(stack, _body("mock/echo", max_tokens=2))
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "service_unavailable"
+    assert not stack.observed.bodies
+
+
 async def test_a_concrete_alias_wins_over_a_same_named_route(stack: Stack) -> None:
     stack.routes.put("mock/echo", 1, {"strategy": "static", "candidates": ["mock/public"]})
     r = await _post(stack, _body("mock/echo", max_tokens=2))

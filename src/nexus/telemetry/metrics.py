@@ -64,3 +64,45 @@ class GatewayMetrics:
         self.routing = Counter(
             "nexus_routing_decisions", "Routing decisions", ["strategy", "reason"], registry=r
         )
+        # M4 reliability and budget events (labels are aliases, outcomes and scopes only).
+        self.attempts = Counter(
+            "nexus_upstream_attempt_failures",
+            "Failed upstream attempts by deployment and failure kind",
+            ["model", "kind"],
+            registry=r,
+        )
+        self.retries = Counter(
+            "nexus_upstream_retries", "Retries on the same deployment", ["model"], registry=r
+        )
+        self.recovered = Counter(
+            "nexus_requests_recovered",
+            "Requests that succeeded after a retry or a fallback",
+            ["via"],
+            registry=r,
+        )
+        self.breaker = Counter(
+            "nexus_breaker_transitions",
+            "Circuit-breaker state transitions",
+            ["model", "state"],
+            registry=r,
+        )
+        self.limited = Counter(
+            "nexus_rate_limited",
+            "Requests refused by a tenant or key limit",
+            ["scope", "kind"],
+            registry=r,
+        )
+        self.limiter_degraded = Gauge(
+            "nexus_rate_limiter_degraded",
+            "1 while rate limits run locally (Redis down)",
+            registry=r,
+        )
+        self.budget = Counter(
+            "nexus_budget_events",
+            "Budget reservations and settlements by outcome",
+            ["outcome"],
+            registry=r,
+        )
+        self.budget_swept = Counter(
+            "nexus_budget_leases_swept", "Expired reservations settled by the sweeper", registry=r
+        )

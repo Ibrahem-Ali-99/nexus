@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from types import FrameType
 
 import httpx
+import redis.asyncio as redis_asyncio
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
@@ -34,18 +35,21 @@ from nexus.auth.admin import AdminAuthenticator, KeyService
 from nexus.auth.keys import Peppers
 from nexus.auth.principal import Authenticator
 from nexus.config import Settings, get_settings
+from nexus.metering.budget import BudgetLedger
 from nexus.metering.ledger import (
     LedgerWriter,
     PostgresLedgerStore,
     SpillFiles,
     retention_cutoff,
 )
+from nexus.metering.limits import LimitStore, RateLimiter
 from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Registry
 from nexus.policy.routes_store import RouteStore
 from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter, ResponseLimits
+from nexus.resilience.health import BreakerConfig, HealthTracker, RetryConfig
 from nexus.store.db import Database
 from nexus.store.decisions import DecisionReader
 from nexus.telemetry.logging import configure_logging
@@ -78,8 +82,36 @@ class Runtime:
     gateway: GatewayServices
     admin: AdminServices
     clients: list[httpx.AsyncClient]
+    budget: BudgetLedger
+    sweep_interval: float
+    redis: redis_asyncio.Redis | None = None
+    _sweeper: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        self.ledger.start()
+        self._sweeper = asyncio.create_task(self._sweep_forever(), name="nexus-budget-sweeper")
+
+    async def _sweep_forever(self) -> None:
+        """Settle expired reservation leases (AC-3). Failures are logged and retried."""
+        while True:
+            await asyncio.sleep(self.sweep_interval)
+            try:
+                swept = await self.budget.sweep()
+            except Exception:  # the ledger may be down; the next round retries
+                log.warning("budget sweep failed", exc_info=True)
+                continue
+            if swept:
+                self.gateway.metrics.budget_swept.inc(swept)
+                log.info("budget leases swept", extra={"nexus": {"settled": swept}})
 
     async def close(self) -> None:
+        if self._sweeper is not None:
+            self._sweeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._sweeper
+        await self.gateway.pipeline.aclose()  # pending settlements and slot releases
+        if self.redis is not None:
+            await self.redis.aclose()
         await self.ledger.stop()
         for client in self.clients:
             await client.aclose()
@@ -127,6 +159,27 @@ async def build_runtime(settings: Settings) -> Runtime:
     metrics.ledger_queue.set_function(lambda: ledger.queued)
     registry = Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds)
     routes = RouteStore(database, ttl_seconds=settings.registry_cache_ttl_seconds)
+    budget = BudgetLedger(
+        database,
+        lease_seconds=settings.upstream_total_timeout_seconds
+        + settings.budget_lease_margin_seconds,
+    )
+    redis = None
+    if settings.redis_url is not None:
+        redis = redis_asyncio.from_url(
+            settings.redis_url.get_secret_value(),
+            socket_timeout=0.25,
+            socket_connect_timeout=0.25,
+        )
+    else:
+        log.warning("NEXUS_REDIS_URL is unset: rate limits are enforced per replica only")
+    limiter = RateLimiter(
+        redis,
+        replicas=settings.replica_count,
+        lease_seconds=settings.upstream_total_timeout_seconds
+        + settings.budget_lease_margin_seconds,
+        on_degraded=lambda down: metrics.limiter_degraded.set(1 if down else 0),
+    )
     pipeline = ChatPipeline(
         registry=registry,
         routes=routes,
@@ -147,6 +200,19 @@ async def build_runtime(settings: Settings) -> Runtime:
         drain=drain,
         secret=provider_secret,
         heartbeat_seconds=settings.sse_heartbeat_seconds,
+        budget=budget,
+        limiter=limiter,
+        health=HealthTracker(
+            BreakerConfig(open_seconds=settings.breaker_open_seconds),
+            on_transition=lambda name, state: metrics.breaker.labels(name, state.value).inc(),
+        ),
+        retry=RetryConfig(
+            attempts_per_deployment=settings.retry_attempts_per_deployment,
+            max_attempts=settings.retry_max_attempts,
+        ),
+        output_cap=settings.default_output_cap_tokens,
+        ttft_timeout_seconds=settings.upstream_ttft_timeout_seconds,
+        total_timeout_seconds=settings.upstream_total_timeout_seconds,
     )
 
     async def ready() -> bool:
@@ -175,8 +241,19 @@ async def build_runtime(settings: Settings) -> Runtime:
         routes=routes,
         decisions=DecisionReader(database),
         visible_aliases=lambda tenant_id: _aliases(registry, tenant_id),
+        budgets=budget,
+        limits=LimitStore(database),
     )
-    return Runtime(database, ledger, gateway, admin, [strict, private, plain])
+    return Runtime(
+        database,
+        ledger,
+        gateway,
+        admin,
+        [strict, private, plain],
+        budget=budget,
+        sweep_interval=settings.budget_sweep_interval_seconds,
+        redis=redis,
+    )
 
 
 async def _aliases(registry: Registry, tenant_id: uuid.UUID) -> frozenset[str]:
@@ -234,7 +311,7 @@ class _SecondaryServer(uvicorn.Server):
 async def run(settings: Settings) -> int | None:
     """Serve until shut down; return the signal that stopped the server, if any."""
     runtime = await build_runtime(settings)
-    runtime.ledger.start()
+    runtime.start()
     bootstrap = runtime.admin.admin.bootstrap_token
     if bootstrap is not None:
         # Development only (settings refuse it in production and on non-loopback binds).
