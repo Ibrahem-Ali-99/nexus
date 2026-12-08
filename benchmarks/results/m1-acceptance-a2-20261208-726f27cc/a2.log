@@ -1,0 +1,14 @@
+command: uv run --env-file <local env> python scripts/acceptance_a2.py
+git_sha: 726f27cc9563cac9ba0391c9ad14dbb74254a569 (script identical to the run; committed immediately after)
+host: AMD Ryzen 7 9800X3D, Windows 11; Ollama 0.24.0; model qwen2.5:0.5b
+
+A2: OpenAI SDK -> NEXUS gateway -> Ollama 0.24.0, model qwen2.5:0.5b
+  [PASS] non-stream: 200 with assistant text
+  [PASS] non-stream: usage reported
+  [PASS] stream: content chunks received
+  [PASS] ledger: one row per request
+    non-stream: status=ok in=38 out=28 estimated=False
+  [PASS] ledger non-stream: ok with provider usage
+    stream: status=ok in=38 out=19 estimated=False
+  [PASS] ledger stream: ok with provider usage
+A2 PASS
