@@ -129,12 +129,18 @@ class BudgetLedger:
         *,
         lease_seconds: float,
         no_budget_cache_seconds: float = 60.0,
+        presence_cache_seconds: float = 10.0,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._database = database
         self._lease = timedelta(seconds=lease_seconds)
         self._no_budget_ttl = no_budget_cache_seconds
+        # Hot path: a tenant seen without a budget less than this long ago is not looked up
+        # again (no Postgres round trip for unbudgeted tenants). A budget set through this
+        # ledger, or announced by invalidate(), applies at once; one set on another replica
+        # applies within this TTL unless invalidation reaches this replica first.
+        self._presence_ttl = presence_cache_seconds
         self._clock = clock
         self._monotonic = monotonic
         # Tenants seen without any budget, so a Postgres outage can still serve them (RL-6:
@@ -151,9 +157,15 @@ class BudgetLedger:
     ) -> Reservation:
         now = self._clock()
         period = period_of(now)
+        seen = self._unbudgeted.get(tenant_id)
+        if seen is not None and self._monotonic() - seen <= self._presence_ttl:
+            return Reservation(tenant_id, request_id, attempt, Decimal(0), ReserveStatus.UNLIMITED)
+        lease = now + self._lease
         try:
             async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
-                row = await _take(conn, tenant_id, period, amount)
+                row = await _take_and_record(
+                    conn, tenant_id, period, amount, request_id, attempt, deployment_id, lease
+                )
                 if row is None:
                     exists = await conn.fetchval(
                         "SELECT 1 FROM nexus.budget WHERE tenant_id = $1 AND period_start = $2",
@@ -161,7 +173,10 @@ class BudgetLedger:
                         period,
                     )
                     if exists is None and await _roll_over(conn, tenant_id, period):
-                        row = await _take(conn, tenant_id, period, amount)
+                        row = await _take_and_record(
+                            conn, tenant_id, period, amount, request_id, attempt, deployment_id,
+                            lease,
+                        )  # fmt: skip
                         exists = 1
                     if row is None:
                         if exists is None:
@@ -172,18 +187,6 @@ class BudgetLedger:
                         return Reservation(
                             tenant_id, request_id, attempt, amount, ReserveStatus.EXCEEDED
                         )
-                await conn.execute(
-                    "INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, "
-                    "period_start, deployment_id, amount, lease_expires_at) "
-                    "VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                    tenant_id,
-                    request_id,
-                    attempt,
-                    period,
-                    deployment_id,
-                    amount,
-                    now + self._lease,
-                )
         except StoreUnavailableError as error:
             seen = self._unbudgeted.get(tenant_id)
             if seen is not None and self._monotonic() - seen <= self._no_budget_ttl:
@@ -295,18 +298,42 @@ class BudgetLedger:
             )
         self._unbudgeted.pop(tenant_id, None)
 
+    def invalidate(self, tenant_id: uuid.UUID) -> None:
+        """Forget the cached "no budget" state of a tenant (a budget was set elsewhere)."""
+        self._unbudgeted.pop(tenant_id, None)
 
-async def _take(
-    conn: object, tenant_id: uuid.UUID, period: date, amount: Decimal
+
+async def _take_and_record(  # noqa: PLR0917 (one statement's parameters)
+    conn: object,
+    tenant_id: uuid.UUID,
+    period: date,
+    amount: Decimal,
+    request_id: uuid.UUID,
+    attempt: int,
+    deployment_id: uuid.UUID,
+    lease_expires_at: datetime,
 ) -> tuple[str, Decimal, Decimal, Decimal, Decimal] | None:
+    """Take ``amount`` from the period's budget and write the reservation row in one statement
+    (one round trip, and the budget row is locked only until COMMIT). The INSERT runs only if
+    the conditional UPDATE matched, so both happen or neither does."""
     row = await conn.fetchrow(  # type: ignore[attr-defined]
-        "UPDATE nexus.budget SET reserved = reserved + $3, updated_at = now() "
-        "WHERE tenant_id = $1 AND period_start = $2 "
-        "AND (mode = 'soft' OR spent + reserved + $3 <= limit_usd) "
-        "RETURNING mode, limit_usd, spent, reserved, soft_alert_ratio",
+        "WITH taken AS ("
+        " UPDATE nexus.budget SET reserved = reserved + $3, updated_at = now() "
+        " WHERE tenant_id = $1 AND period_start = $2 "
+        " AND (mode = 'soft' OR spent + reserved + $3 <= limit_usd) "
+        " RETURNING mode, limit_usd, spent, reserved, soft_alert_ratio), "
+        "recorded AS ("
+        " INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, period_start, "
+        " deployment_id, amount, lease_expires_at) "
+        " SELECT $1, $4, $5, $2, $6, $3, $7 FROM taken RETURNING 1) "
+        "SELECT taken.*, (SELECT count(*) FROM recorded) AS recorded FROM taken",
         tenant_id,
         period,
         amount,
+        request_id,
+        attempt,
+        deployment_id,
+        lease_expires_at,
     )
     if row is None:
         return None

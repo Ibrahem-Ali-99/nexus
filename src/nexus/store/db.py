@@ -8,6 +8,7 @@ another tenant's transaction. Queries are parameterised; no SQL is built from in
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -86,12 +87,27 @@ class Database:
 
     @asynccontextmanager
     async def tenant_transaction(self, tenant_id: uuid.UUID) -> AsyncIterator[Connection]:
-        """A transaction whose row-level security context is exactly ``tenant_id``."""
-        async with self._pool.acquire() as connection, connection.transaction():
+        """A transaction whose row-level security context is exactly ``tenant_id``.
+
+        BEGIN and the tenant context go to the server in one simple-query round trip (with the
+        statement cache off, a parameterised ``set_config`` would cost two more). This is the
+        only interpolated value: it must be a ``uuid.UUID``, whose text form is hex digits and
+        dashes, so it cannot carry SQL.
+        """
+        # Rebuilt from its integer (anything but a UUID fails here), so no subclass or string
+        # controls the text that is interpolated.
+        canonical = uuid.UUID(int=tenant_id.int)
+        async with self._pool.acquire() as connection:
             await connection.execute(
-                "SELECT set_config('nexus.tenant_id', $1, true)", str(tenant_id)
+                f"BEGIN; SELECT set_config('nexus.tenant_id', '{canonical}', true)"
             )
-            yield connection
+            try:
+                yield connection
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await connection.execute("ROLLBACK")
+                raise
+            await connection.execute("COMMIT")
 
     @asynccontextmanager
     async def no_tenant_transaction(self) -> AsyncIterator[Connection]:

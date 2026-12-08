@@ -1,0 +1,186 @@
+# HELP nexus_requests_total Chat requests by outcome
+# TYPE nexus_requests_total counter
+nexus_requests_total{model="bench/run-20261208T142256Z-0870d4/echo",status="ok",stream="false"} 17600.0
+nexus_requests_total{model="bench/run-20261208T142256Z-0870d4/echo",status="ok",stream="true"} 8800.0
+# HELP nexus_requests_created Chat requests by outcome
+# TYPE nexus_requests_created gauge
+nexus_requests_created{model="bench/run-20261208T142256Z-0870d4/echo",status="ok",stream="false"} 1.7967397784071808e+09
+nexus_requests_created{model="bench/run-20261208T142256Z-0870d4/echo",status="ok",stream="true"} 1.7967398324887283e+09
+# HELP nexus_gateway_overhead_seconds Time spent in the gateway outside upstream calls
+# TYPE nexus_gateway_overhead_seconds histogram
+nexus_gateway_overhead_seconds_bucket{le="0.0005",stream="false"} 6148.0
+nexus_gateway_overhead_seconds_bucket{le="0.001",stream="false"} 12128.0
+nexus_gateway_overhead_seconds_bucket{le="0.002",stream="false"} 16756.0
+nexus_gateway_overhead_seconds_bucket{le="0.003",stream="false"} 17170.0
+nexus_gateway_overhead_seconds_bucket{le="0.005",stream="false"} 17374.0
+nexus_gateway_overhead_seconds_bucket{le="0.0075",stream="false"} 17470.0
+nexus_gateway_overhead_seconds_bucket{le="0.01",stream="false"} 17494.0
+nexus_gateway_overhead_seconds_bucket{le="0.015",stream="false"} 17525.0
+nexus_gateway_overhead_seconds_bucket{le="0.02",stream="false"} 17550.0
+nexus_gateway_overhead_seconds_bucket{le="0.03",stream="false"} 17563.0
+nexus_gateway_overhead_seconds_bucket{le="0.05",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_bucket{le="0.1",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_bucket{le="0.25",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_bucket{le="0.5",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_bucket{le="1.0",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_bucket{le="+Inf",stream="false"} 17600.0
+nexus_gateway_overhead_seconds_count{stream="false"} 17600.0
+nexus_gateway_overhead_seconds_sum{stream="false"} 17.318672899582452
+nexus_gateway_overhead_seconds_bucket{le="0.0005",stream="true"} 881.0
+nexus_gateway_overhead_seconds_bucket{le="0.001",stream="true"} 2138.0
+nexus_gateway_overhead_seconds_bucket{le="0.002",stream="true"} 5505.0
+nexus_gateway_overhead_seconds_bucket{le="0.003",stream="true"} 6436.0
+nexus_gateway_overhead_seconds_bucket{le="0.005",stream="true"} 7657.0
+nexus_gateway_overhead_seconds_bucket{le="0.0075",stream="true"} 8525.0
+nexus_gateway_overhead_seconds_bucket{le="0.01",stream="true"} 8647.0
+nexus_gateway_overhead_seconds_bucket{le="0.015",stream="true"} 8709.0
+nexus_gateway_overhead_seconds_bucket{le="0.02",stream="true"} 8742.0
+nexus_gateway_overhead_seconds_bucket{le="0.03",stream="true"} 8775.0
+nexus_gateway_overhead_seconds_bucket{le="0.05",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_bucket{le="0.1",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_bucket{le="0.25",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_bucket{le="0.5",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_bucket{le="1.0",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_bucket{le="+Inf",stream="true"} 8800.0
+nexus_gateway_overhead_seconds_count{stream="true"} 8800.0
+nexus_gateway_overhead_seconds_sum{stream="true"} 22.493541199808533
+# HELP nexus_gateway_overhead_seconds_created Time spent in the gateway outside upstream calls
+# TYPE nexus_gateway_overhead_seconds_created gauge
+nexus_gateway_overhead_seconds_created{stream="false"} 1.7967397784071808e+09
+nexus_gateway_overhead_seconds_created{stream="true"} 1.7967398324887283e+09
+# HELP nexus_request_duration_seconds End-to-end request duration
+# TYPE nexus_request_duration_seconds histogram
+nexus_request_duration_seconds_bucket{le="0.005",stream="false"} 0.0
+nexus_request_duration_seconds_bucket{le="0.01",stream="false"} 3108.0
+nexus_request_duration_seconds_bucket{le="0.025",stream="false"} 9002.0
+nexus_request_duration_seconds_bucket{le="0.05",stream="false"} 13604.0
+nexus_request_duration_seconds_bucket{le="0.1",stream="false"} 16237.0
+nexus_request_duration_seconds_bucket{le="0.25",stream="false"} 17506.0
+nexus_request_duration_seconds_bucket{le="0.5",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="1.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="2.5",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="5.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="10.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="30.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="60.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="120.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="300.0",stream="false"} 17600.0
+nexus_request_duration_seconds_bucket{le="+Inf",stream="false"} 17600.0
+nexus_request_duration_seconds_count{stream="false"} 17600.0
+nexus_request_duration_seconds_sum{stream="false"} 676.8859276999065
+nexus_request_duration_seconds_bucket{le="0.005",stream="true"} 0.0
+nexus_request_duration_seconds_bucket{le="0.01",stream="true"} 518.0
+nexus_request_duration_seconds_bucket{le="0.025",stream="true"} 4410.0
+nexus_request_duration_seconds_bucket{le="0.05",stream="true"} 4939.0
+nexus_request_duration_seconds_bucket{le="0.1",stream="true"} 7989.0
+nexus_request_duration_seconds_bucket{le="0.25",stream="true"} 8749.0
+nexus_request_duration_seconds_bucket{le="0.5",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="1.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="2.5",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="5.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="10.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="30.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="60.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="120.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="300.0",stream="true"} 8800.0
+nexus_request_duration_seconds_bucket{le="+Inf",stream="true"} 8800.0
+nexus_request_duration_seconds_count{stream="true"} 8800.0
+nexus_request_duration_seconds_sum{stream="true"} 407.571971899637
+# HELP nexus_request_duration_seconds_created End-to-end request duration
+# TYPE nexus_request_duration_seconds_created gauge
+nexus_request_duration_seconds_created{stream="false"} 1.7967397784071808e+09
+nexus_request_duration_seconds_created{stream="true"} 1.7967398324887283e+09
+# HELP nexus_time_to_first_token_seconds Time from request arrival to the first content chunk
+# TYPE nexus_time_to_first_token_seconds histogram
+nexus_time_to_first_token_seconds_bucket{le="0.005",model="bench/run-20261208T142256Z-0870d4/echo"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.01",model="bench/run-20261208T142256Z-0870d4/echo"} 694.0
+nexus_time_to_first_token_seconds_bucket{le="0.025",model="bench/run-20261208T142256Z-0870d4/echo"} 4416.0
+nexus_time_to_first_token_seconds_bucket{le="0.05",model="bench/run-20261208T142256Z-0870d4/echo"} 5025.0
+nexus_time_to_first_token_seconds_bucket{le="0.1",model="bench/run-20261208T142256Z-0870d4/echo"} 7997.0
+nexus_time_to_first_token_seconds_bucket{le="0.25",model="bench/run-20261208T142256Z-0870d4/echo"} 8749.0
+nexus_time_to_first_token_seconds_bucket{le="0.5",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="1.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="2.5",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="5.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="10.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="30.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="60.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="120.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="300.0",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_bucket{le="+Inf",model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_count{model="bench/run-20261208T142256Z-0870d4/echo"} 8800.0
+nexus_time_to_first_token_seconds_sum{model="bench/run-20261208T142256Z-0870d4/echo"} 401.6489818000082
+# HELP nexus_time_to_first_token_seconds_created Time from request arrival to the first content chunk
+# TYPE nexus_time_to_first_token_seconds_created gauge
+nexus_time_to_first_token_seconds_created{model="bench/run-20261208T142256Z-0870d4/echo"} 1.7967398324887283e+09
+# HELP nexus_tokens_total Tokens by direction
+# TYPE nexus_tokens_total counter
+nexus_tokens_total{direction="input",model="bench/run-20261208T142256Z-0870d4/echo"} 1.848e+07
+nexus_tokens_total{direction="output",model="bench/run-20261208T142256Z-0870d4/echo"} 1.408e+06
+# HELP nexus_tokens_created Tokens by direction
+# TYPE nexus_tokens_created gauge
+nexus_tokens_created{direction="input",model="bench/run-20261208T142256Z-0870d4/echo"} 1.7967397784071808e+09
+nexus_tokens_created{direction="output",model="bench/run-20261208T142256Z-0870d4/echo"} 1.7967397784071808e+09
+# HELP nexus_cost_usd_total Billed cost in USD
+# TYPE nexus_cost_usd_total counter
+nexus_cost_usd_total{model="bench/run-20261208T142256Z-0870d4/echo"} 21.296000000002586
+# HELP nexus_cost_usd_created Billed cost in USD
+# TYPE nexus_cost_usd_created gauge
+nexus_cost_usd_created{model="bench/run-20261208T142256Z-0870d4/echo"} 1.7967397784071808e+09
+# HELP nexus_in_flight_requests Requests in progress
+# TYPE nexus_in_flight_requests gauge
+nexus_in_flight_requests 0.0
+# HELP nexus_ledger_spilled_records_total Usage records spilled to local disk
+# TYPE nexus_ledger_spilled_records_total counter
+nexus_ledger_spilled_records_total 0.0
+# HELP nexus_ledger_spilled_records_created Usage records spilled to local disk
+# TYPE nexus_ledger_spilled_records_created gauge
+nexus_ledger_spilled_records_created 1.796739777553272e+09
+# HELP nexus_ledger_dead_lettered_records_total Usage records the database rejected, kept in the dead-letter directory
+# TYPE nexus_ledger_dead_lettered_records_total counter
+nexus_ledger_dead_lettered_records_total 0.0
+# HELP nexus_ledger_dead_lettered_records_created Usage records the database rejected, kept in the dead-letter directory
+# TYPE nexus_ledger_dead_lettered_records_created gauge
+nexus_ledger_dead_lettered_records_created 1.796739777553272e+09
+# HELP nexus_ledger_lost_records_total Usage records that could be neither written nor spilled to disk
+# TYPE nexus_ledger_lost_records_total counter
+nexus_ledger_lost_records_total 0.0
+# HELP nexus_ledger_lost_records_created Usage records that could be neither written nor spilled to disk
+# TYPE nexus_ledger_lost_records_created gauge
+nexus_ledger_lost_records_created 1.796739777553272e+09
+# HELP nexus_ledger_queue_depth Usage records waiting to be written
+# TYPE nexus_ledger_queue_depth gauge
+nexus_ledger_queue_depth 0.0
+# HELP nexus_routing_decisions_total Routing decisions
+# TYPE nexus_routing_decisions_total counter
+nexus_routing_decisions_total{reason="concrete_alias",strategy="static"} 26400.0
+# HELP nexus_routing_decisions_created Routing decisions
+# TYPE nexus_routing_decisions_created gauge
+nexus_routing_decisions_created{reason="concrete_alias",strategy="static"} 1.7967397783953316e+09
+# HELP nexus_upstream_attempt_failures_total Failed upstream attempts by deployment and failure kind
+# TYPE nexus_upstream_attempt_failures_total counter
+# HELP nexus_upstream_retries_total Retries on the same deployment
+# TYPE nexus_upstream_retries_total counter
+# HELP nexus_requests_recovered_total Requests that succeeded after a retry or a fallback
+# TYPE nexus_requests_recovered_total counter
+# HELP nexus_breaker_transitions_total Circuit-breaker state transitions
+# TYPE nexus_breaker_transitions_total counter
+# HELP nexus_rate_limited_total Requests refused by a tenant or key limit
+# TYPE nexus_rate_limited_total counter
+# HELP nexus_rate_limiter_degraded 1 while rate limits run locally (Redis down)
+# TYPE nexus_rate_limiter_degraded gauge
+nexus_rate_limiter_degraded 0.0
+# HELP nexus_budget_events_total Budget reservations and settlements by outcome
+# TYPE nexus_budget_events_total counter
+nexus_budget_events_total{outcome="unlimited"} 13200.0
+nexus_budget_events_total{outcome="reserved"} 13200.0
+# HELP nexus_budget_events_created Budget reservations and settlements by outcome
+# TYPE nexus_budget_events_created gauge
+nexus_budget_events_created{outcome="unlimited"} 1.7967397784045446e+09
+nexus_budget_events_created{outcome="reserved"} 1.7967397809186997e+09
+# HELP nexus_budget_leases_swept_total Expired reservations settled by the sweeper
+# TYPE nexus_budget_leases_swept_total counter
+nexus_budget_leases_swept_total 0.0
+# HELP nexus_budget_leases_swept_created Expired reservations settled by the sweeper
+# TYPE nexus_budget_leases_swept_created gauge
+nexus_budget_leases_swept_created 1.796739777553272e+09

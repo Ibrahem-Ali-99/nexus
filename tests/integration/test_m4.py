@@ -374,3 +374,32 @@ async def test_sweeper_prices_only_the_final_attempt_from_the_usage_record(
         )
     )
     assert amounts == {first.attempt: Decimal("0.4"), final.attempt: Decimal("0.05")}
+
+
+async def test_budget_presence_cache_skips_unbudgeted_tenants_until_invalidated(
+    database: Database, tenants: Tenants
+) -> None:
+    """Part A hardening: an unbudgeted tenant costs no Postgres round trip within the presence
+    TTL; a budget set by another replica applies after invalidation (or the TTL)."""
+    other = await _replica()
+    try:
+        replica, admin = await _ledger(database), await _ledger(other)
+        first = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+        assert first.status is ReserveStatus.UNLIMITED
+        await admin.set_budget(
+            tenants.a, limit_usd=Decimal("0.5"), mode=BudgetMode.HARD, ratio=Decimal("0.8")
+        )
+        cached = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+        assert cached.status is ReserveStatus.UNLIMITED  # stale within the TTL, by design
+        replica.invalidate(tenants.a)
+        enforced = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+        assert enforced.status is ReserveStatus.EXCEEDED
+    finally:
+        await other.close()
+
+
+async def test_tenant_transaction_refuses_a_non_uuid_tenant(database: Database) -> None:
+    """The tenant id is the one value interpolated into SQL; anything but a UUID is refused."""
+    with pytest.raises(AttributeError):
+        async with database.tenant_transaction("x'; DROP TABLE nexus.tenant; --"):  # type: ignore[arg-type]
+            pass

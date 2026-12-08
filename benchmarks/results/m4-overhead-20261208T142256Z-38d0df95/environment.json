@@ -1,0 +1,44 @@
+{
+  "git_sha": "38d0df95ed03d02cf582ccd716ef865baabfd63f",
+  "dirty_tree": false,
+  "command": "scripts/bench_overhead.py --suite m4",
+  "started_utc": "20261208T142256Z",
+  "cpu": "AMD Ryzen 7 9800X3D 8-Core Processor",
+  "logical_cpus": 16,
+  "memory_bytes": 33446481920,
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.13 (main, Jun 11 2026, 04:05:29) [MSC v.1944 64 bit (AMD64)]",
+  "packages": {
+    "fastapi": "0.165.0",
+    "starlette": "1.10.0",
+    "uvicorn": "0.55.0",
+    "httpx": "0.29.0",
+    "httpcore": "1.0.9",
+    "asyncpg": "0.32.0",
+    "anyio": "4.16.0"
+  },
+  "affinity": {
+    "gateway_mask": "0xf",
+    "others_mask": "0xfff0",
+    "applied": {
+      "gateway_pids": [
+        13804,
+        28932
+      ],
+      "mock_pids": [
+        30308,
+        18420
+      ],
+      "loadgen_pid": 34836
+    }
+  },
+  "gateway": "1 uvicorn worker, asyncio loop (no uvloop on Windows), default settings",
+  "mock": "uvicorn with 1 workers (all arms)",
+  "seed": 20261207,
+  "bootstrap": 2000,
+  "gateway_source": {
+    "src": "D:\\Nexus\\src",
+    "git_sha": "38d0df95ed03d02cf582ccd716ef865baabfd63f",
+    "nexus_imported_from": "D:\\Nexus\\src\\nexus\\__init__.py"
+  }
+}
