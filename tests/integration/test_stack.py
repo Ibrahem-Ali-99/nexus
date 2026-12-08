@@ -79,15 +79,17 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
         "t/429": "mock-echo:status=429,retry_after=3",
         "t/long": "mock-echo:tokens=200,tpot=20",
     }
+    # Operator-owned (global) rows: only those may reach a private network (the mock on
+    # loopback); tenant-owned rows are refused by a CHECK constraint.
+    await _remove_deployments(owner, list(deployments))
     for alias, upstream in deployments.items():
         deployment_id = uuid.uuid4()
         await owner.execute(
             "INSERT INTO nexus.model_deployment (id, tenant_id, alias, provider, upstream_model, "
             "endpoint, privacy_tier, region, context_window, max_output_tokens, "
-            "allow_private_network) VALUES ($1, $2, $3, 'openai_compatible', $4, $5, "
+            "allow_private_network) VALUES ($1, NULL, $2, 'openai_compatible', $3, $4, "
             "'restricted', 'local', 32000, 4096, true)",
             deployment_id,
-            tenants.a,
             alias,
             upstream,
             f"http://127.0.0.1:{mock_port}/v1",
@@ -104,7 +106,7 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
         admin_token=ADMIN_TOKEN,
         usage_spill_dir=tmp_path / "spill",
         usage_flush_interval_seconds=0.05,
-        auth_cache_ttl_seconds=0,
+        auth_cache_ttl_seconds=60,  # revocation must invalidate the cache, not rely on TTL
         registry_cache_ttl_seconds=0,
     )
     runtime = await build_runtime(settings)
@@ -128,6 +130,18 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
             server.should_exit = True
         await asyncio.gather(gateway_task, admin_task, mock_task)
         await runtime.close()
+        await _remove_deployments(owner, list(deployments))
+
+
+async def _remove_deployments(owner: asyncpg.Connection, aliases: list[str]) -> None:
+    await owner.execute(
+        "DELETE FROM nexus.price WHERE deployment_id IN (SELECT id FROM nexus.model_deployment "
+        "WHERE tenant_id IS NULL AND alias = ANY($1))",
+        aliases,
+    )
+    await owner.execute(
+        "DELETE FROM nexus.model_deployment WHERE tenant_id IS NULL AND alias = ANY($1)", aliases
+    )
 
 
 async def test_openai_sdk_non_stream_and_stream(live: Live) -> None:

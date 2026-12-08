@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import signal
 import sys
 
 import anyio
@@ -14,7 +15,7 @@ from opentelemetry import trace
 
 from nexus.config import Settings
 from nexus.pipeline.drain import Drain
-from nexus.serve import ConfigurationError, DrainingServer, build_runtime
+from nexus.serve import ConfigurationError, DrainingServer, build_runtime, provider_secret
 from nexus.telemetry import tracing
 from nexus.telemetry.logging import JsonFormatter, configure_logging
 
@@ -50,18 +51,15 @@ async def test_draining_server_waits_for_in_flight_work() -> None:
         while not server.started:
             await anyio.sleep(0.01)
     drain.enter()  # one request still in flight
-    loop = asyncio.get_running_loop()
-    began = loop.time()
     server.should_exit = True
-
-    async def finish_later() -> None:
-        await anyio.sleep(0.1)
-        assert drain.draining  # readiness flipped before the work finished
-        drain.exit()
-
-    await asyncio.gather(task, finish_later())
-    elapsed = loop.time() - began
-    assert 0.1 <= elapsed < 2.0
+    with anyio.fail_after(5):
+        while not drain.draining:  # readiness flips first
+            await anyio.sleep(0.01)
+    await anyio.sleep(0.15)
+    assert not task.done()  # shutdown is waiting for the in-flight request
+    drain.exit()
+    with anyio.fail_after(2):  # and completes promptly once it finishes
+        await task
     assert drain.in_flight == 0
 
 
@@ -115,3 +113,24 @@ def test_tracing_is_noop_without_endpoint_and_exports_with_one() -> None:
             assert trace.get_current_span() is span
     finally:
         provider.shutdown()
+
+
+def test_provider_secret_never_exposes_gateway_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_ADMIN_TOKEN", "a" * 40)
+    monkeypatch.setenv("PROVIDER_KEY", "sk-test")
+    assert provider_secret("NEXUS_ADMIN_TOKEN") is None
+    assert provider_secret("nexus_admin_token") is None
+    assert provider_secret("PROVIDER_KEY") == "sk-test"
+
+
+def test_draining_server_records_signals_instead_of_re_raising() -> None:
+    """uvicorn re-raises a captured signal after serve(); that would skip the ledger flush."""
+    server = DrainingServer(uvicorn.Config(app=None), Drain(), grace_seconds=0)
+    before = signal.getsignal(signal.SIGINT)
+    with server.capture_signals():
+        assert signal.getsignal(signal.SIGINT) == server.handle_exit
+        server.handle_exit(signal.SIGINT, None)
+    # Leaving the context restored the handler and raised nothing (no KeyboardInterrupt).
+    assert signal.getsignal(signal.SIGINT) == before
+    assert server.should_exit
+    assert server.exit_signal == signal.SIGINT

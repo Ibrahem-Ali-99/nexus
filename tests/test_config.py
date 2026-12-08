@@ -66,3 +66,9 @@ def test_short_admin_token_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NEXUS_ADMIN_TOKEN", "short")
     with pytest.raises(ValidationError, match="32 characters"):
         Settings()
+
+
+def test_placeholder_admin_token_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_ADMIN_TOKEN", "CHANGE_ME_AT_LEAST_32_CHARACTERS_LONG")
+    with pytest.raises(ValidationError, match="placeholder"):
+        Settings()

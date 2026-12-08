@@ -21,6 +21,12 @@ class Drain:
     def in_flight(self) -> int:
         return self._in_flight
 
+    def remaining(self) -> float | None:
+        """Seconds until the drain deadline, or None when not draining."""
+        if self._deadline is None:
+            return None
+        return self._deadline - time.monotonic()
+
     def expired(self) -> bool:
         return self._deadline is not None and time.monotonic() >= self._deadline
 

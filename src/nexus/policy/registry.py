@@ -52,6 +52,7 @@ LEFT JOIN LATERAL (
     WHERE deployment_id = d.id AND effective_from <= now()
     ORDER BY effective_from DESC LIMIT 1
 ) AS p ON true
+ORDER BY (d.tenant_id IS NOT NULL), d.alias  -- a tenant row overrides a global one with its alias
 """
 
 

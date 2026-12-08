@@ -4,13 +4,16 @@ in transaction mode, so server connections are shared between transactions and c
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import asyncpg
 import pytest
 
 from nexus.auth.keys import Peppers, issue_key
+from nexus.metering.ledger import PostgresLedgerStore, RecordRejectedError, UsageRecord
 from nexus.policy.registry import Registry
 from nexus.store.db import Database
 from tests.integration.conftest import APP_URL, Tenants
@@ -174,7 +177,6 @@ async def test_app_role_cannot_bypass_rls(database: Database, tenants: Tenants) 
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await connection.fetchval("SELECT count(*) FROM nexus.api_key")
     for statement in (
-        "SELECT count(*) FROM nexus.request_log_default",  # partitions are not granted
         "INSERT INTO nexus.model_deployment (id, alias, provider, upstream_model, endpoint, "
         "region, context_window, max_output_tokens) "
         "VALUES (gen_random_uuid(), 'x', 'p', 'u', 'https://e', 'eu', 1, 1)",
@@ -185,6 +187,92 @@ async def test_app_role_cannot_bypass_rls(database: Database, tenants: Tenants) 
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             async with database.no_tenant_transaction() as connection:
                 await connection.execute(statement)
+
+
+async def test_app_role_has_no_privileges_on_any_partition(owner: asyncpg.Connection) -> None:
+    partitions = await owner.fetch(
+        "SELECT c.oid::regclass::text AS name FROM pg_inherits AS i "
+        "JOIN pg_class AS c ON c.oid = i.inhrelid "
+        "WHERE i.inhparent IN ('nexus.request_log'::regclass, 'nexus.routing_decision'::regclass)"
+    )
+    assert len(partitions) >= 2 * 14  # one month back plus a year ahead, for both tables
+    for row in partitions:
+        granted = await owner.fetchval(
+            "SELECT has_table_privilege('nexus_app', $1, 'SELECT,INSERT,UPDATE,DELETE')",
+            row["name"],
+        )
+        assert granted is False, row["name"]
+    assert not await owner.fetchval(
+        "SELECT count(*) FROM pg_inherits WHERE inhrelid::regclass::text LIKE '%default'"
+    )
+
+
+async def test_revocation_is_one_way(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    key_id, _ = await _seed_rows(owner, tenants.a)
+    async with database.tenant_transaction(tenants.a) as connection:
+        await connection.execute(
+            "UPDATE nexus.api_key SET revoked_at = now() WHERE id = $1", key_id
+        )
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # WITH CHECK violation
+        async with database.tenant_transaction(tenants.a) as connection:
+            await connection.execute(
+                "UPDATE nexus.api_key SET revoked_at = NULL WHERE id = $1", key_id
+            )
+    assert await owner.fetchval(
+        "SELECT revoked_at IS NOT NULL FROM nexus.api_key WHERE id = $1", key_id
+    )
+
+
+async def test_ledger_rejects_bad_rows_permanently(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    key_id, _ = await _seed_rows(owner, tenants.a)
+    store = PostgresLedgerStore(database.tenant_transaction)
+
+    def record(**changes: object) -> UsageRecord:
+        base = UsageRecord(
+            id=uuid.uuid4(), ts=datetime.now(UTC), tenant_id=tenants.a, project_id=None,
+            api_key_id=key_id, model_alias="m", deployment_id=None, stream=False, status="ok",
+            http_status=200, error_code=None, in_tokens=1, out_tokens=1, reasoning_tokens=None,
+            usage_estimated=False, cost_usd=Decimal(0), ttft_ms=None, latency_ms=1.0,
+            upstream_ms=None, trace_id=None,
+        )  # fmt: skip
+        return dataclasses.replace(base, **changes)  # type: ignore[arg-type]
+
+    for bad in (
+        record(model_alias="x\0"),  # NUL: Postgres text cannot store it
+        record(in_tokens=-1),  # CHECK constraint
+        record(out_tokens=2**31),  # int4 overflow
+        record(status="weird"),  # CHECK constraint
+    ):
+        with pytest.raises(RecordRejectedError):
+            await store.write(tenants.a, [bad])
+    good = record()
+    await store.write(tenants.a, [good])
+    await store.write(tenants.a, [good])  # replay is idempotent
+    assert (
+        await owner.fetchval("SELECT count(*) FROM nexus.request_log WHERE id = $1", good.id) == 1
+    )
+
+
+async def test_tenant_deployment_rows_cannot_name_secrets_or_private_networks(
+    owner: asyncpg.Connection, tenants: Tenants
+) -> None:
+    insert = (
+        "INSERT INTO nexus.model_deployment (id, tenant_id, alias, provider, upstream_model, "
+        "endpoint, api_key_env, region, context_window, max_output_tokens, "
+        "allow_private_network) VALUES (gen_random_uuid(), $1, $2, 'p', 'u', 'https://e', $3, "
+        "'eu', 1, 1, $4)"
+    )
+    for tenant, env, private in (
+        (None, "NEXUS_KEY_PEPPERS", False),  # never usable, even globally
+        (tenants.a, "OPENAI_API_KEY", False),  # tenant rows hold no server credential
+        (tenants.a, None, True),  # tenant rows never reach private networks
+    ):
+        with pytest.raises(asyncpg.CheckViolationError):
+            await owner.execute(insert, tenant, f"x-{uuid.uuid4()}", env, private)
 
 
 async def test_auth_lookup_returns_only_the_principal(

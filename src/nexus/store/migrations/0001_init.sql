@@ -1,7 +1,8 @@
 -- NEXUS first migration (M1.4, TN-1, SECURITY §5).
 -- Runs as the schema owner. Every tenant-owned table has tenant_id and FORCED row-level
 -- security from this first migration. The request-serving role nexus_app is not the owner,
--- has no BYPASSRLS and sees no rows unless a transaction-local tenant context is set.
+-- has no BYPASSRLS and sees no tenant rows unless a transaction-local tenant context is set
+-- (global registry rows and their prices are readable without one).
 
 CREATE SCHEMA nexus;
 REVOKE ALL ON SCHEMA nexus FROM PUBLIC;
@@ -63,7 +64,11 @@ CREATE TABLE nexus.model_deployment (
     capabilities          text[] NOT NULL DEFAULT '{}',
     allow_private_network boolean NOT NULL DEFAULT false,  -- operator-only SSRF allowance
     enabled               boolean NOT NULL DEFAULT true,
-    created_at            timestamptz NOT NULL DEFAULT now()
+    created_at            timestamptz NOT NULL DEFAULT now(),
+    -- An env var NAME only; NEXUS_* names are the gateway's own secrets and are never usable.
+    CHECK (api_key_env ~ '^[A-Z][A-Z0-9_]{0,127}$' AND api_key_env NOT LIKE 'NEXUS\_%'),
+    -- Tenant-owned rows (P2) may never reach private networks or name a server secret.
+    CHECK (tenant_id IS NULL OR (allow_private_network = false AND api_key_env IS NULL))
 );
 CREATE UNIQUE INDEX model_deployment_alias
     ON nexus.model_deployment (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'), alias);
@@ -88,14 +93,15 @@ CREATE TABLE nexus.request_log (
     model_alias      text NOT NULL,
     deployment_id    uuid,
     stream           boolean NOT NULL,
-    status           text NOT NULL,   -- ok | client_error | upstream_error | cancelled | rejected
-    http_status      integer NOT NULL,
+    status           text NOT NULL
+        CHECK (status IN ('ok', 'client_error', 'upstream_error', 'cancelled', 'rejected')),
+    http_status      integer NOT NULL CHECK (http_status BETWEEN 100 AND 599),
     error_code       text,
-    in_tokens        integer NOT NULL DEFAULT 0,
-    out_tokens       integer NOT NULL DEFAULT 0,
-    reasoning_tokens integer,
+    in_tokens        integer NOT NULL DEFAULT 0 CHECK (in_tokens >= 0),
+    out_tokens       integer NOT NULL DEFAULT 0 CHECK (out_tokens >= 0),
+    reasoning_tokens integer CHECK (reasoning_tokens >= 0),
     usage_estimated  boolean NOT NULL DEFAULT false,
-    cost_usd         numeric(18, 9) NOT NULL DEFAULT 0,
+    cost_usd         numeric(18, 9) NOT NULL DEFAULT 0 CHECK (cost_usd >= 0),
     ttft_ms          double precision,
     latency_ms       double precision NOT NULL,
     upstream_ms      double precision,
@@ -118,12 +124,15 @@ CREATE TABLE nexus.routing_decision (
     PRIMARY KEY (request_id, ts)
 ) PARTITION BY RANGE (ts);
 
-CREATE TABLE nexus.request_log_default PARTITION OF nexus.request_log DEFAULT;
-CREATE TABLE nexus.routing_decision_default PARTITION OF nexus.routing_decision DEFAULT;
-
--- Monthly partitions; the maintenance job (later milestone) keeps creating them ahead of time.
+-- Monthly UTC partitions, created ahead of time. There is deliberately NO default partition:
+-- a default partition holding rows for a future month blocks creating that month later.
+-- A row for a month without a partition fails to insert; the ledger keeps it spilled on
+-- disk and replays it once the partition exists. A scheduled partition/retention job is a
+-- required operational follow-up (documented in the roadmap).
 CREATE FUNCTION nexus.ensure_month_partitions(first_month date, months integer) RETURNS void
-    LANGUAGE plpgsql AS $$
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp
+    AS $$
 DECLARE
     m date;
     t text;
@@ -133,11 +142,19 @@ BEGIN
         FOREACH t IN ARRAY ARRAY['request_log', 'routing_decision'] LOOP
             EXECUTE format(
                 'CREATE TABLE IF NOT EXISTS nexus.%I PARTITION OF nexus.%I FOR VALUES FROM (%L) TO (%L)',
-                t || '_' || to_char(m, 'YYYYMM'), t, m, (m + interval '1 month')::date);
+                t || '_' || to_char(m, 'YYYYMM'), t,
+                m::timestamp AT TIME ZONE 'UTC',
+                (m + interval '1 month')::timestamp AT TIME ZONE 'UTC');
         END LOOP;
     END LOOP;
 END $$;
-SELECT nexus.ensure_month_partitions(current_date, 13);
+REVOKE ALL ON FUNCTION nexus.ensure_month_partitions(date, integer) FROM PUBLIC;
+-- One month back covers clock skew and replay of recently spilled rows.
+SELECT nexus.ensure_month_partitions(((now() AT TIME ZONE 'UTC') - interval '1 month')::date, 14);
+
+CREATE INDEX request_log_tenant_ts ON nexus.request_log (tenant_id, ts);
+CREATE INDEX routing_decision_tenant_ts ON nexus.routing_decision (tenant_id, ts);
+CREATE INDEX api_key_tenant ON nexus.api_key (tenant_id);
 
 -- Row-level security --------------------------------------------------------------------
 ALTER TABLE nexus.tenant ENABLE ROW LEVEL SECURITY;
@@ -152,8 +169,10 @@ ALTER TABLE nexus.api_key ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nexus.api_key FORCE ROW LEVEL SECURITY;
 CREATE POLICY api_key_read ON nexus.api_key FOR SELECT USING (tenant_id = nexus.current_tenant());
 CREATE POLICY api_key_insert ON nexus.api_key FOR INSERT WITH CHECK (tenant_id = nexus.current_tenant());
+-- Revocation is one-way: the app role may set revoked_at, never clear it.
 CREATE POLICY api_key_update ON nexus.api_key FOR UPDATE
-    USING (tenant_id = nexus.current_tenant()) WITH CHECK (tenant_id = nexus.current_tenant());
+    USING (tenant_id = nexus.current_tenant())
+    WITH CHECK (tenant_id = nexus.current_tenant() AND revoked_at IS NOT NULL);
 
 ALTER TABLE nexus.model_deployment ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nexus.model_deployment FORCE ROW LEVEL SECURITY;

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -47,6 +48,12 @@ UPSTREAMS = {
     "mock/drop": "mock-echo:drop=2,tokens=5",
     "mock/slow": "mock-echo:ttft=400,tokens=2",
     "mock/long": "mock-echo:tokens=200,tpot=20",
+    "mock/error-event": "mock-echo:error_after=2,tokens=5",
+    "mock/think": "mock-echo:think=400,tokens=2",
+    "mock/stall": "mock-echo:tokens=3,tpot=5000",
+    "mock/401": "mock-echo:status=401",
+    "mock/inf-retry": "mock-echo:status=429,bad_retry_after=1",
+    "mock/empty-usage": "mock-echo:empty_usage=1,tokens=4",
 }
 
 
@@ -339,6 +346,8 @@ async def test_mid_stream_drop_gives_sse_error_and_estimated_usage(stack: Stack)
         ("mock/429", 429, "rate_limited", "7"),
         ("mock/500", 503, "upstream_unavailable", "1"),
         ("mock/400", 400, "upstream_rejected", None),
+        ("mock/401", 502, "bad_upstream_response", None),  # operator fault, not the client's
+        ("mock/inf-retry", 429, "rate_limited", "1"),  # non-finite retry-after is ignored
     ],
 )
 @pytest.mark.parametrize("stream", [False, True])
@@ -437,6 +446,20 @@ async def test_drain_ends_streams_and_refuses_new_work(stack: Stack) -> None:
         (None, _body("mock/public", nexus={"classification": "zdr"}), 422, "no_eligible_model"),
         (None, _body("mock/secret"), 503, "upstream_unavailable"),  # credential not configured
         (None, _body(padding="x" * 5000), 413, "request_too_large"),
+        (
+            None,
+            '{"model":"mock/echo","messages":[{"role":"user"}],"temperature":NaN}',
+            400,
+            "invalid_request",
+        ),
+        (
+            None,
+            '{"model":"mock/echo","messages":[{"role":"user","content":"\\ud800"}]}',
+            400,
+            "invalid_request",
+        ),
+        (None, "[" * 3000, 400, "invalid_request"),
+        (None, '{"model":"x\\u0000","messages":[{"role":"user"}]}', 400, "invalid_request"),
     ],
 )
 async def test_request_errors(
@@ -498,3 +521,76 @@ async def test_health_and_metrics(stack: Stack) -> None:
     assert 'nexus_requests_total{model="mock/echo",status="ok",stream="false"} 1.0' in text
     assert "nexus_gateway_overhead_seconds_bucket" in text
     assert str(TENANT) not in text  # no tenant identifiers in metric labels
+
+
+async def test_upstream_error_event_mid_stream_is_sanitised(stack: Stack) -> None:
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            f"{stack.url}/v1/chat/completions",
+            headers=stack.headers(),
+            json=_body("mock/error-event", stream=True),
+        )
+    assert "must not leak" not in r.text  # the upstream's error text never reaches the client
+    events = _events(r.text)
+    assert events[-1] == "[DONE]"
+    assert json.loads(events[-2])["error"]["code"] == "upstream_stream_failed"
+    [record] = await stack.wait_records(1)
+    assert (record.status, record.error_code) == ("upstream_error", "upstream_stream_failed")
+    assert record.usage_estimated
+
+
+async def test_heartbeats_continue_while_the_upstream_pauses_mid_stream(stack: Stack) -> None:
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            f"{stack.url}/v1/chat/completions",
+            headers=stack.headers(),
+            json=_body("mock/think", stream=True),
+        )
+    lines = [line for line in r.text.split("\n\n") if line]
+    role_index = next(i for i, line in enumerate(lines) if line.startswith("data: "))
+    first_content = next(
+        i for i, line in enumerate(lines) if line.startswith("data: {") and _content(line[6:])
+    )
+    # The role chunk arrives at once; the reasoning pause after it still gets heartbeats.
+    assert any(line == ": keep-alive" for line in lines[role_index:first_content])
+    assert _events(r.text)[-1] == "[DONE]"
+
+
+async def test_drain_cuts_a_stream_stalled_between_chunks(stack: Stack) -> None:
+    async with httpx.AsyncClient() as client:
+        async with client.stream(
+            "POST",
+            f"{stack.url}/v1/chat/completions",
+            headers=stack.headers(),
+            json=_body("mock/stall", stream=True),
+        ) as r:
+            lines: list[str] = []
+            async for line in r.aiter_lines():
+                lines.append(line)
+                if line.startswith("data: {") and _content(line[6:]) and not stack.drain.draining:
+                    # First token seen; the next one is 5 s away.
+                    began = time.perf_counter()
+                    stack.drain.begin(0.2)
+        elapsed = time.perf_counter() - began
+    events = [line[6:] for line in lines if line.startswith("data: ")]
+    assert json.loads(events[-2])["error"]["code"] == "server_shutting_down"
+    assert elapsed < 1.5  # bounded by the deadline, not by the 5 s upstream pause
+    [record] = await stack.wait_records(1)
+    assert record.error_code == "server_shutting_down"
+    with anyio.fail_after(2):
+        while not stack.observed.finished:
+            await anyio.sleep(0.02)
+    assert stack.observed.finished == [False]  # the upstream was cut, not left running
+
+
+async def test_empty_upstream_usage_is_estimated_not_billed_as_zero(stack: Stack) -> None:
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            f"{stack.url}/v1/chat/completions",
+            headers=stack.headers(),
+            json=_body("mock/empty-usage"),
+        )
+    assert r.status_code == 200
+    [record] = await stack.wait_records(1)
+    assert record.usage_estimated
+    assert record.out_tokens > 0

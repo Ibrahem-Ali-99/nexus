@@ -8,6 +8,7 @@ forwarded byte-for-byte otherwise (no per-chunk re-serialisation on the hot path
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -23,22 +24,34 @@ from nexus.providers.types import (
     Usage,
 )
 
+# Upstream responses are untrusted (SECURITY section 2): numbers are bounded before they
+# reach cost arithmetic, metrics or int4 ledger columns.
+MAX_TOKENS = 2**31 - 1
+MAX_RETRY_AFTER_SECONDS = 3600.0
+
+
+def _count(value: object) -> int | None:
+    """A token count, or None if the value is not a non-negative integral number."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, int) or value < 0:
+        return None
+    return min(value, MAX_TOKENS)
+
 
 def _usage(payload: object) -> Usage | None:
+    """Provider-reported usage; None (so the gateway estimates) when it is absent or invalid."""
     if not isinstance(payload, dict):
         return None
-    try:
-        input_tokens = int(payload.get("prompt_tokens", 0))
-        output_tokens = int(payload.get("completion_tokens", 0))
-    except (TypeError, ValueError):
+    input_tokens = _count(payload.get("prompt_tokens"))
+    output_tokens = _count(payload.get("completion_tokens"))
+    if input_tokens is None or output_tokens is None:
         return None
     details = payload.get("completion_tokens_details")
-    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
-    return Usage(
-        input_tokens=max(input_tokens, 0),
-        output_tokens=max(output_tokens, 0),
-        reasoning_tokens=int(reasoning) if isinstance(reasoning, int) else None,
-    )
+    reasoning = _count(details.get("reasoning_tokens")) if isinstance(details, dict) else None
+    return Usage(input_tokens=input_tokens, output_tokens=output_tokens, reasoning_tokens=reasoning)
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -46,9 +59,12 @@ def _retry_after(response: httpx.Response) -> float | None:
     if value is None:
         return None
     try:
-        return max(float(value), 0.0)
+        seconds = float(value)
     except ValueError:
+        return None  # HTTP-date form: fall back to the default
+    if not math.isfinite(seconds):
         return None
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
 
 
 def _error_for(response: httpx.Response) -> UpstreamError:
@@ -59,6 +75,11 @@ def _error_for(response: httpx.Response) -> UpstreamError:
         )
     if status >= 500:
         return UpstreamError(UpstreamErrorKind.UNAVAILABLE, status=status)
+    if status == 408:
+        return UpstreamError(UpstreamErrorKind.TIMEOUT, status=status)
+    if status in {401, 403, 404}:
+        # The gateway's credential or upstream model name is wrong: not the client's fault.
+        return UpstreamError(UpstreamErrorKind.MISCONFIGURED, status=status)
     return UpstreamError(UpstreamErrorKind.REJECTED, status=status)
 
 
@@ -163,6 +184,9 @@ async def _events(response: httpx.Response) -> AsyncIterator[StreamChunk]:
             except ValueError as error:
                 raise UpstreamError(UpstreamErrorKind.PROTOCOL, status=200) from error
             if not isinstance(payload, dict):
+                raise UpstreamError(UpstreamErrorKind.PROTOCOL, status=200)
+            if payload.get("error") is not None:
+                # An error event mid-stream (vLLM, OpenAI): never relay the upstream's text.
                 raise UpstreamError(UpstreamErrorKind.PROTOCOL, status=200)
             choices = payload.get("choices") or []
             usage = _usage(payload.get("usage"))

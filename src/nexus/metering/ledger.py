@@ -5,6 +5,11 @@ insert runs under that tenant's RLS context. When Postgres is unavailable, or th
 full, records are spilled to local JSONL files (written atomically) and replayed later with
 ``ON CONFLICT DO NOTHING``, so replay is idempotent. Records hold metadata only, never
 prompt or response content (ADR-012).
+
+A store failure is either transient (database unreachable, missing partition) or permanent
+(the database rejects a row's data). Transient failures keep records spilled for replay. A
+permanent failure retries the batch row by row and moves only the rejected rows to a
+dead-letter directory, so one bad row can neither lose a tenant's batch nor block replay.
 """
 
 from __future__ import annotations
@@ -22,6 +27,8 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
+
+import asyncpg
 
 log = logging.getLogger("nexus.metering.ledger")
 
@@ -117,8 +124,16 @@ def _from_json(line: str) -> UsageRecord:
     return UsageRecord(**data, decision=None if decision is None else DecisionRecord(**decision))
 
 
+class RecordRejectedError(Exception):
+    """The store permanently refused the records' data; retrying them cannot succeed."""
+
+
 class LedgerStore(Protocol):
-    """Writes one tenant's records in one RLS-scoped transaction."""
+    """Writes one tenant's records in one RLS-scoped transaction.
+
+    Raises ``RecordRejectedError`` when the data itself is refused; any other exception is
+    treated as transient.
+    """
 
     async def write(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> None: ...
 
@@ -167,6 +182,8 @@ class LedgerWriter:
         flush_interval: float,
         max_queue: int = 100_000,
         on_spill: Callable[[int], None] | None = None,
+        on_dead_letter: Callable[[int], None] | None = None,
+        on_lost: Callable[[int], None] | None = None,
         replay_interval: float = 30.0,
     ) -> None:
         self._store = store
@@ -175,6 +192,9 @@ class LedgerWriter:
         self._flush_interval = flush_interval
         self._queue: asyncio.Queue[UsageRecord] = asyncio.Queue(maxsize=max_queue)
         self._on_spill = on_spill
+        self._on_dead_letter = on_dead_letter
+        self._on_lost = on_lost
+        self._dead_letter = SpillFiles(spill.directory / "dead-letter")
         self._replay_interval = replay_interval
         self._task: asyncio.Task[None] | None = None
         self._stopping = asyncio.Event()
@@ -196,22 +216,27 @@ class LedgerWriter:
     async def stop(self) -> None:
         """Flush everything still queued; anything that cannot be written is spilled."""
         self._stopping.set()
-        if self._task is not None:
-            await self._task
+        try:
+            if self._task is not None:
+                await self._task
+        finally:
             self._task = None
-        await self._flush(self._drain(self._queue.qsize()))
+            await self._flush(self._drain(self._queue.qsize()))
 
     async def _run(self) -> None:
         loop = asyncio.get_running_loop()
         next_replay = loop.time()
         while not self._stopping.is_set():
-            if loop.time() >= next_replay:
-                await self.replay()
-                next_replay = loop.time() + self._replay_interval
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stopping.wait(), self._flush_interval)
-            while self._queue.qsize():
-                await self._flush(self._drain(self._batch_size))
+            try:
+                if loop.time() >= next_replay:
+                    next_replay = loop.time() + self._replay_interval
+                    await self.replay()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), self._flush_interval)
+                while self._queue.qsize():
+                    await self._flush(self._drain(self._batch_size))
+            except Exception:  # a defect must not stop billing: log it and keep writing
+                log.exception("usage ledger writer iteration failed")
 
     def _drain(self, limit: int) -> list[UsageRecord]:
         batch: list[UsageRecord] = []
@@ -229,19 +254,70 @@ class LedgerWriter:
         for tenant_id, records in by_tenant.items():
             await self._write_or_spill(tenant_id, records)
 
-    async def _write_or_spill(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> bool:
+    async def _write_or_spill(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> None:
+        pending = await self._write(tenant_id, records)
+        if pending:
+            self._spill_records(pending)
+
+    async def _write(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> list[UsageRecord]:
+        """Write ``records``; return those still unwritten because the store is unavailable.
+
+        Rejected rows are dead-lettered, not returned. Rows written before a transient failure
+        may be returned too; replaying them is harmless (``ON CONFLICT DO NOTHING``).
+        """
         try:
             await self._store.write(tenant_id, records)
-        except Exception:  # any store failure: keep the records on disk, never drop them
-            log.warning("usage ledger write failed; spilling %d records", len(records))
-            self._spill_records(records)
-            return False
-        return True
+        except RecordRejectedError:
+            pass  # isolate the bad rows below
+        except Exception as error:  # transient: keep everything for replay
+            log.warning(
+                "usage ledger write deferred (%s); %d records pending",
+                type(error).__name__,
+                len(records),
+            )
+            return records
+        else:
+            return []
+        for index, record in enumerate(records):
+            try:
+                await self._store.write(tenant_id, [record])
+            except RecordRejectedError as error:
+                self._dead_letter_record(record, error)
+            except Exception as error:
+                log.warning("usage ledger write deferred (%s)", type(error).__name__)
+                return records[index:]
+        return []
+
+    def _dead_letter_record(self, record: UsageRecord, error: RecordRejectedError) -> None:
+        log.error(
+            "usage record rejected by the store; dead-lettered",
+            extra={"nexus": {"request_id": str(record.id), "error": str(error)}},
+        )
+        self._persist(self._dead_letter, [record], self._on_dead_letter)
 
     def _spill_records(self, records: list[UsageRecord]) -> None:
-        self._spill.write(records)
-        if self._on_spill is not None:
-            self._on_spill(len(records))
+        self._persist(self._spill, records, self._on_spill)
+
+    def _persist(
+        self,
+        files: SpillFiles,
+        records: list[UsageRecord],
+        counter: Callable[[int], None] | None,
+    ) -> None:
+        try:
+            files.write(records)
+        except (OSError, ValueError) as error:
+            # Never raise into the request path or kill the writer; make the loss loud.
+            log.critical(
+                "usage records could not be written to %s and are lost",
+                files.directory,
+                extra={"nexus": {"records": len(records), "error": type(error).__name__}},
+            )
+            if self._on_lost is not None:
+                self._on_lost(len(records))
+            return
+        if counter is not None:
+            counter(len(records))
 
     async def replay(self) -> int:
         """Re-insert spilled records; a file is removed only after all its rows are written."""
@@ -255,13 +331,17 @@ class LedgerWriter:
             by_tenant: dict[uuid.UUID, list[UsageRecord]] = defaultdict(list)
             for record in records:
                 by_tenant[record.tenant_id].append(record)
+            pending = False
+            for tenant_id, tenant_records in by_tenant.items():
+                if await self._write(tenant_id, tenant_records):
+                    pending = True
+                    break
+            if pending:
+                continue  # keep the file; later files may still succeed (e.g. other months)
             try:
-                for tenant_id, tenant_records in by_tenant.items():
-                    await self._store.write(tenant_id, tenant_records)
-            except Exception:  # store still unavailable: keep the file for the next attempt
-                log.warning("usage replay deferred; store unavailable")
-                return replayed
-            path.unlink()
+                path.unlink()
+            except OSError:  # rows are written; a leftover file only replays as no-ops
+                log.exception("replayed spill file %s could not be removed", path.name)
             replayed += len(records)
         return replayed
 
@@ -273,8 +353,26 @@ class PostgresLedgerStore:
         self._transaction = transaction
 
     async def write(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> None:
-        async with self._transaction(tenant_id) as connection:
-            await connection.executemany(INSERT_REQUEST, [r.request_row() for r in records])
-            decisions = [row for r in records if (row := r.decision_row()) is not None]
-            if decisions:
-                await connection.executemany(INSERT_DECISION, decisions)
+        try:
+            async with self._transaction(tenant_id) as connection:
+                await connection.executemany(INSERT_REQUEST, [r.request_row() for r in records])
+                decisions = [row for r in records if (row := r.decision_row()) is not None]
+                if decisions:
+                    await connection.executemany(INSERT_DECISION, decisions)
+        except Exception as error:
+            if is_permanent(error):
+                raise RecordRejectedError(type(error).__name__) from error
+            raise
+
+
+def is_permanent(error: BaseException) -> bool:
+    """True when Postgres (or the driver) refused the data itself.
+
+    A row with no matching partition raises a check violation without a constraint name; that
+    is an operational gap (the partition job), not bad data, so it stays transient.
+    """
+    if isinstance(error, (asyncpg.DataError, UnicodeError)):
+        return True
+    if isinstance(error, asyncpg.IntegrityConstraintViolationError):
+        return getattr(error, "constraint_name", None) is not None
+    return False

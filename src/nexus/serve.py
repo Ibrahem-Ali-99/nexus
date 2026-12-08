@@ -11,13 +11,17 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 import socket
 import sys
+import threading
 from collections.abc import Generator
 from dataclasses import dataclass
+from types import FrameType
 
 import httpx
 import uvicorn
+from uvicorn.server import HANDLED_SIGNALS
 
 from nexus.api.app import (
     AdminServices,
@@ -46,6 +50,18 @@ log = logging.getLogger("nexus.serve")
 
 class ConfigurationError(Exception):
     pass
+
+
+def provider_secret(name: str) -> str | None:
+    """Resolve a deployment credential by env-var NAME.
+
+    ``NEXUS_*`` variables hold the gateway's own secrets (peppers, admin token, database URLs)
+    and are never handed to an upstream, whatever a registry row says (the migration enforces
+    the same rule with a CHECK constraint).
+    """
+    if name.upper().startswith("NEXUS_"):
+        return None
+    return os.environ.get(name)
 
 
 @dataclass
@@ -86,11 +102,13 @@ async def build_runtime(settings: Settings) -> Runtime:
         allow_private=False,
         connect_timeout=settings.upstream_connect_timeout_seconds,
         read_timeout=settings.upstream_read_timeout_seconds,
+        max_connections=settings.upstream_max_connections,
     )
     private = guarded_client(
         allow_private=True,
         connect_timeout=settings.upstream_connect_timeout_seconds,
         read_timeout=settings.upstream_read_timeout_seconds,
+        max_connections=settings.upstream_max_connections,
     )
     ledger = LedgerWriter(
         PostgresLedgerStore(database.tenant_transaction),
@@ -98,7 +116,10 @@ async def build_runtime(settings: Settings) -> Runtime:
         batch_size=settings.usage_batch_size,
         flush_interval=settings.usage_flush_interval_seconds,
         on_spill=metrics.ledger_spilled.inc,
+        on_dead_letter=metrics.ledger_dead_lettered.inc,
+        on_lost=metrics.ledger_lost.inc,
     )
+    metrics.ledger_queue.set_function(lambda: ledger.queued)
     pipeline = ChatPipeline(
         registry=Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds),
         strategy=StaticStrategy(),
@@ -106,7 +127,7 @@ async def build_runtime(settings: Settings) -> Runtime:
         ledger=ledger,
         metrics=metrics,
         drain=drain,
-        secret=os.environ.get,  # deployment credentials are referenced by env-var NAME only
+        secret=provider_secret,
         heartbeat_seconds=settings.sse_heartbeat_seconds,
     )
 
@@ -138,12 +159,35 @@ async def build_runtime(settings: Settings) -> Runtime:
 
 
 class DrainingServer(uvicorn.Server):
-    """Flip readiness and let in-flight work finish before uvicorn closes connections."""
+    """Flip readiness and let in-flight work finish before uvicorn closes connections.
+
+    uvicorn re-raises a captured SIGINT/SIGTERM once ``serve()`` returns, which would kill the
+    process before the usage ledger is flushed. This server records the signal instead; the
+    caller closes the runtime (flushing or spilling every record) and then exits with
+    ``128 + signal``.
+    """
 
     def __init__(self, config: uvicorn.Config, drain: Drain, grace_seconds: float) -> None:
         super().__init__(config)
         self._drain = drain
         self._grace = grace_seconds
+        self.exit_signal: int | None = None
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        self.exit_signal = sig
+        super().handle_exit(sig, frame)
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Generator[None]:
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        original = {sig: signal.signal(sig, self.handle_exit) for sig in HANDLED_SIGNALS}
+        try:
+            yield
+        finally:
+            for sig, handler in original.items():
+                signal.signal(sig, handler)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         self._drain.begin(self._grace)
@@ -162,7 +206,8 @@ class _SecondaryServer(uvicorn.Server):
         yield
 
 
-async def run(settings: Settings) -> None:
+async def run(settings: Settings) -> int | None:
+    """Serve until shut down; return the signal that stopped the server, if any."""
     runtime = await build_runtime(settings)
     runtime.ledger.start()
     bootstrap = runtime.admin.admin.bootstrap_token
@@ -197,8 +242,11 @@ async def run(settings: Settings) -> None:
         await gateway.serve()
     finally:
         admin.should_exit = True
-        await admin_task
-        await runtime.close()
+        try:
+            await admin_task
+        finally:
+            await runtime.close()  # stops the ledger: every queued record is written or spilled
+    return gateway.exit_signal
 
 
 def main() -> None:
@@ -206,10 +254,12 @@ def main() -> None:
     configure_logging(settings.log_level)
     configure_tracing(settings.otlp_endpoint)
     try:
-        asyncio.run(run(settings))
+        exit_signal = asyncio.run(run(settings))
     except ConfigurationError as error:
         log.error("configuration error: %s", error)
         raise SystemExit(2) from error
+    if exit_signal is not None:
+        raise SystemExit(128 + exit_signal)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ from nexus.metering.ledger import DecisionRecord, UsageRecord
 from nexus.pipeline import errors
 from nexus.pipeline.drain import Drain
 from nexus.pipeline.errors import GatewayError
-from nexus.pipeline.request import ChatRequest, parse_chat_request
+from nexus.pipeline.request import ChatRequest, parse_chat_request, recordable_model
 from nexus.policy.classification import effective_classification
 from nexus.policy.constraints import Requirements, filter_candidates
 from nexus.policy.registry import Deployment
@@ -176,7 +176,7 @@ class ChatPipeline:
                 request_id=request_id,
                 started=started,
                 ts=ts,
-                model=str(model or "")[:256],
+                model=recordable_model(model),
                 stream=stream,
                 error=error,
                 decision=decision,
@@ -335,29 +335,25 @@ class ChatPipeline:
         try:
             while True:
                 began = time.perf_counter()
-                if outcome.ttft is None:
-                    # Waiting for the first token: heartbeat comments keep proxies from timing
-                    # out the idle connection (GW-10).
-                    pending = asyncio.ensure_future(anext(iterator))
-                    while True:
-                        done, _ = await asyncio.wait({pending}, timeout=self._heartbeat)
-                        if done:
-                            break
-                        outcome.upstream_seconds += time.perf_counter() - began
-                        if self._drain.expired():
-                            raise _DrainTimeoutError
-                        yield Heartbeat()
-                        began = time.perf_counter()
-                    future, pending = pending, None
-                    try:
-                        chunk = future.result()
-                    except StopAsyncIteration:
+                # Every wait for the upstream is bounded: while it is silent (before the first
+                # token, or mid-stream while a model reasons) heartbeat comments keep proxies
+                # from timing out the connection (GW-10), and a shutdown deadline is noticed
+                # on time rather than at the next chunk (RL-7).
+                pending = asyncio.ensure_future(anext(iterator))
+                while True:
+                    done, _ = await asyncio.wait({pending}, timeout=self._wait_timeout())
+                    if done:
                         break
-                else:
-                    try:
-                        chunk = await anext(iterator)
-                    except StopAsyncIteration:
-                        break
+                    outcome.upstream_seconds += time.perf_counter() - began
+                    if self._drain.expired():
+                        raise _DrainTimeoutError
+                    yield Heartbeat()
+                    began = time.perf_counter()
+                future, pending = pending, None
+                try:
+                    chunk = future.result()
+                except StopAsyncIteration:
+                    break
                 now = time.perf_counter()
                 outcome.upstream_seconds += now - began
                 if chunk.usage is not None:
@@ -392,6 +388,15 @@ class ChatPipeline:
             )
             yield Data(_stream_error("server_shutting_down", None))
             yield Done()
+        except Exception:  # a defect, not a client disconnect: record it and end the stream
+            log.exception("stream relay failed")
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "upstream_error",
+                200,
+                "internal_error",
+            )
+            yield Data(_stream_error("internal_error", None))
+            yield Done()
         finally:
             with anyio.CancelScope(shield=True):
                 await _close_upstream(pending, iterator, upstream)
@@ -408,6 +413,12 @@ class ChatPipeline:
                     estimated=True,
                 )
             self._finish(prepared, outcome)
+
+    def _wait_timeout(self) -> float:
+        remaining = self._drain.remaining()
+        if remaining is None:
+            return self._heartbeat
+        return max(min(self._heartbeat, remaining), 0.0)
 
     # Accounting ----------------------------------------------------------------------------
     def _finish(self, prepared: Prepared, outcome: _Outcome) -> Decimal:
@@ -590,15 +601,19 @@ def _map_upstream(error: UpstreamError) -> GatewayError:
         return errors.upstream_unavailable(error.retry_after)
     if error.kind is UpstreamErrorKind.REJECTED:
         return errors.upstream_rejected()
+    if error.kind is UpstreamErrorKind.MISCONFIGURED:
+        log.error(
+            "upstream refused the gateway's credential or model; check the deployment",
+            extra={"nexus": {"upstream_status": error.status}},
+        )
     return errors.bad_upstream_response()
 
 
 def _stream_error(code: str, kind: UpstreamErrorKind | None) -> bytes:
-    message = (
-        "The gateway is shutting down."
-        if code == "server_shutting_down"
-        else "The upstream stream failed."
-    )
+    message = {
+        "server_shutting_down": "The gateway is shutting down.",
+        "internal_error": "The gateway failed while relaying the stream.",
+    }.get(code, "The upstream stream failed.")
     body: dict[str, dict[str, str | None]] = {
         "error": {
             "type": "server_error",

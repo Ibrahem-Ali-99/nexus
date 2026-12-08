@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     sse_heartbeat_seconds: float = Field(default=10.0, gt=0.0)
     upstream_connect_timeout_seconds: float = Field(default=5.0, gt=0.0)
     upstream_read_timeout_seconds: float = Field(default=300.0, gt=0.0)
+    # Per egress client; bounds concurrent upstream connections (NF-3 needs >= 500 streams).
+    upstream_max_connections: int = Field(default=1000, ge=1)
 
     @field_validator("log_level")
     @classmethod
@@ -90,6 +92,9 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         if self.admin_token is not None and len(self.admin_token.get_secret_value()) < 32:
             msg = "NEXUS_ADMIN_TOKEN must be at least 32 characters"
+            raise ValueError(msg)
+        if self.admin_token is not None and "CHANGE_ME" in self.admin_token.get_secret_value():
+            msg = "NEXUS_ADMIN_TOKEN still holds the .env.example placeholder; generate a token"
             raise ValueError(msg)
 
 

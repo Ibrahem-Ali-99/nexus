@@ -8,6 +8,7 @@ never forwarded upstream.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,6 +48,17 @@ REFUSED_TRUE_FIELDS = frozenset({"store"})
 
 KNOWN_FIELDS = PASSTHROUGH_FIELDS | CAPABILITY_FIELDS.keys() | {"n", "store", "nexus"}
 
+# Model aliases are printable ASCII. Anything else (NUL, control characters, lone surrogates)
+# is refused before it can reach logs, metrics labels or the usage ledger.
+_MODEL_PATTERN = re.compile(r"[ -~]{1,256}")
+
+
+def recordable_model(value: object) -> str:
+    """The client's ``model`` value if it is safe to store, else an empty string."""
+    if isinstance(value, str) and _MODEL_PATTERN.fullmatch(value):
+        return value
+    return ""
+
 
 @dataclass(frozen=True)
 class ChatRequest:
@@ -79,8 +91,8 @@ def parse_chat_request(body: object) -> ChatRequest:
             code="unknown_parameter",
         )
     model = body.get("model")
-    if not isinstance(model, str) or not model or len(model) > 256:
-        raise invalid_request("'model' must be a non-empty string.", param="model")
+    if not isinstance(model, str) or not _MODEL_PATTERN.fullmatch(model):
+        raise invalid_request("'model' must be 1-256 printable ASCII characters.", param="model")
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise invalid_request("'messages' must be a non-empty array.", param="messages")

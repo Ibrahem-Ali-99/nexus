@@ -6,6 +6,10 @@ Behaviour is selected by the upstream model name ``mock-echo[:key=value,...]``:
 * ``status=<code>`` fail with that HTTP status (``429`` sends ``retry-after``);
 * ``retry_after=<s>`` value of ``retry-after`` for 429 (default 1);
 * ``drop=<n>`` close the stream after ``n`` content chunks without ``[DONE]``;
+* ``error_after=<n>`` send an upstream error event after ``n`` content chunks, then ``[DONE]``;
+* ``think=<ms>`` delay between the role chunk and the first content (a reasoning pause);
+* ``bad_retry_after=1`` send ``retry-after: inf`` with the failure status;
+* ``empty_usage=1`` report ``usage: {}`` (non-streaming);
 * ``tokens=<n>`` completion length (default: ``max_tokens`` or 16).
 
 Output is ``tok0 tok1 ...``; prompt tokens are ``ceil(characters / 4)`` of message content.
@@ -66,6 +70,8 @@ async def chat_completions(request: Request) -> Response:
     if "status" in options:
         status = options["status"]
         headers = {"retry-after": str(options.get("retry_after", 1))} if status == 429 else {}
+        if options.get("bad_retry_after"):
+            headers = {"retry-after": "inf"}
         return JSONResponse(
             {
                 "error": {
@@ -101,11 +107,13 @@ async def chat_completions(request: Request) -> Response:
                         "finish_reason": "length",
                     }
                 ],
-                "usage": _usage(prompt, tokens),
+                "usage": {} if options.get("empty_usage") else _usage(prompt, tokens),
             }
         )
     include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
     drop = options.get("drop")
+    error_after = options.get("error_after")
+    think = options.get("think", 0) / 1000
 
     async def events() -> AsyncIterator[bytes]:
         def frame(payload: dict[str, Any]) -> bytes:
@@ -131,9 +139,17 @@ async def chat_completions(request: Request) -> Response:
                 ]
             }
         )
+        if think:
+            await asyncio.sleep(think)
         for i in range(tokens):
             if drop is not None and i >= drop:
                 return  # abrupt end: no finish chunk, no usage, no [DONE]
+            if error_after is not None and i >= error_after:
+                yield frame(
+                    {"error": {"message": "mock failure (upstream detail that must not leak)"}}
+                )
+                yield b"data: [DONE]\n\n"
+                return
             if tpot and i:
                 await asyncio.sleep(tpot)
             content = f"tok{i}" if i == 0 else f" tok{i}"

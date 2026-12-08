@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -19,6 +20,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import ClientDisconnect
 from starlette.types import Receive, Scope, Send
 
 from nexus.api.sse import ClientDisconnectedError, SseResponse, until_disconnect
@@ -38,6 +40,30 @@ from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
 
 log = logging.getLogger("nexus.api")
+
+# A JSON escape for a UTF-16 surrogate; raw UTF-8 input cannot otherwise produce one.
+_SURROGATE_ESCAPE = re.compile(rb"\\u[dD][89a-fA-F]")
+
+
+def _reject_constant(name: str) -> None:
+    msg = f"{name} is not valid JSON"
+    raise ValueError(msg)
+
+
+def parse_body(raw: bytes) -> object:
+    """Parse a request body into values the gateway can always re-encode upstream.
+
+    Python's parser accepts NaN/Infinity and lone surrogates, which the upstream encoder then
+    refuses; both are rejected here as client errors, as is pathological nesting.
+    """
+    try:
+        body = json.loads(raw, parse_constant=_reject_constant)
+        if _SURROGATE_ESCAPE.search(raw):
+            json.dumps(body, ensure_ascii=False).encode("utf-8")  # lone surrogates raise
+    except (ValueError, RecursionError) as error:
+        raise errors.invalid_request("The request body is not valid JSON.") from error
+    return body
+
 
 Readiness = Callable[[], Awaitable[bool]]
 
@@ -105,17 +131,14 @@ def create_gateway_app(services: GatewayServices) -> FastAPI:
             try:
                 principal = await _authenticate(services, request)
                 raw = await _read_body(request, services.max_request_bytes)
-                try:
-                    body = json.loads(raw)
-                except ValueError as error:
-                    raise errors.invalid_request("The request body is not valid JSON.") from error
+                body = parse_body(raw)
                 response = await until_disconnect(
                     request.receive,
                     lambda: _handle(services, principal, body, request_id, started),
                 )
             except GatewayError as error:
                 return error_response(error, request_id)
-            except ClientDisconnectedError:
+            except (ClientDisconnectedError, ClientDisconnect):
                 return Response(status_code=499)
             if isinstance(response, SseResponse):
                 handed_off = True

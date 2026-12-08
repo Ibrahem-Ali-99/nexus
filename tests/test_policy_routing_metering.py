@@ -4,11 +4,16 @@ and the usage ledger (M1.6)."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import dataclasses
+import hashlib
+import hmac
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import asyncpg
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -17,15 +22,18 @@ from nexus.metering.cost import cost_usd, estimate_text_tokens, message_characte
 from nexus.metering.ledger import (
     DecisionRecord,
     LedgerWriter,
+    RecordRejectedError,
     SpillFiles,
     UsageRecord,
+    is_permanent,
 )
 from nexus.pipeline.errors import GatewayError
-from nexus.pipeline.request import parse_chat_request
+from nexus.pipeline.request import parse_chat_request, recordable_model
 from nexus.policy.classification import effective_classification
 from nexus.policy.constraints import Exclusion, Requirements, exclusion, filter_candidates
 from nexus.policy.registry import Deployment, Price
 from nexus.routing.strategy import Candidate, RoutingRequest, RoutingStrategy, StaticStrategy
+from nexus.store.migrate import scram_sha256_verifier
 from nexus.tiers import PrivacyTier
 
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -78,6 +86,10 @@ def test_false_or_single_choice_options_need_no_capability() -> None:
         ([], "invalid_request"),
         ({"messages": MESSAGES}, "invalid_request"),
         ({"model": "", "messages": MESSAGES}, "invalid_request"),
+        ({"model": "x\u0000", "messages": MESSAGES}, "invalid_request"),
+        ({"model": "x\ud800", "messages": MESSAGES}, "invalid_request"),
+        ({"model": "x\n", "messages": MESSAGES}, "invalid_request"),
+        ({"model": "m" * 257, "messages": MESSAGES}, "invalid_request"),
         ({"model": "m", "messages": []}, "invalid_request"),
         ({"model": "m", "messages": ["x"]}, "invalid_request"),
         ({"model": "m", "messages": MESSAGES, "stream": "yes"}, "invalid_request"),
@@ -332,3 +344,135 @@ def test_unreadable_spill_file_is_left_in_place(tmp_path: Path) -> None:
     writer = LedgerWriter(_Store(), SpillFiles(tmp_path), batch_size=1, flush_interval=1)
     assert asyncio.run(writer.replay()) == 0
     assert (tmp_path / "usage-bad.jsonl").exists()
+
+
+def test_recordable_model_only_keeps_safe_aliases() -> None:
+    assert recordable_model("openai/gpt-4o-mini") == "openai/gpt-4o-mini"
+    for unsafe in ("x\u0000", "x\ud800", "", "m" * 257, 42, None):
+        assert recordable_model(unsafe) == ""
+
+
+class _PoisonStore(_Store):
+    """Rejects any batch containing a record whose alias is ``poison`` (like a NUL byte)."""
+
+    async def write(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> None:
+        if any(r.model_alias == "poison" for r in records):
+            msg = "CharacterNotInRepertoireError"
+            raise RecordRejectedError(msg)
+        await super().write(tenant_id, records)
+
+
+def _poison(tenant: uuid.UUID) -> UsageRecord:
+    return dataclasses.replace(_record(tenant), model_alias="poison")
+
+
+@pytest.mark.anyio
+async def test_rejected_row_is_dead_lettered_and_the_rest_of_the_batch_is_written(
+    tmp_path: Path,
+) -> None:
+    store = _PoisonStore()
+    dead: list[int] = []
+    writer = LedgerWriter(
+        store,
+        SpillFiles(tmp_path),
+        batch_size=100,
+        flush_interval=0.01,
+        on_dead_letter=dead.append,
+    )
+    tenant = uuid.uuid4()
+    good = [_record(tenant), _record(tenant)]
+    bad = _poison(tenant)
+    writer.start()
+    for record in (good[0], bad, good[1]):
+        writer.submit(record)
+    await writer.stop()
+    written = sorted(r.id for _, batch in store.writes for r in batch)
+    assert written == sorted(r.id for r in good)  # the expensive request is still billed
+    assert dead == [1]
+    assert SpillFiles(tmp_path).pending() == []  # nothing left blocking replay
+    dead_letter = SpillFiles(tmp_path / "dead-letter")
+    assert [r.id for p in dead_letter.pending() for r in dead_letter.read(p)] == [bad.id]
+
+
+@pytest.mark.anyio
+async def test_replay_skips_past_a_poisoned_file(tmp_path: Path) -> None:
+    spill = SpillFiles(tmp_path)
+    tenant = uuid.uuid4()
+    spill.write([_poison(tenant), _record(tenant)])  # sorts first
+    later = [_record(uuid.uuid4()), _record(uuid.uuid4())]
+    spill.write(later)
+    store = _PoisonStore()
+    writer = LedgerWriter(store, spill, batch_size=10, flush_interval=1)
+    assert await writer.replay() == 4  # 1 dead-lettered, 3 written
+    assert spill.pending() == []
+    written = {r.id for _, batch in store.writes for r in batch}
+    assert {r.id for r in later} <= written
+
+
+@pytest.mark.anyio
+async def test_replay_keeps_files_it_cannot_write_and_continues(tmp_path: Path) -> None:
+    class _OneTenantDown(_Store):
+        def __init__(self, down: uuid.UUID) -> None:
+            super().__init__()
+            self.down = down
+
+        async def write(self, tenant_id: uuid.UUID, records: list[UsageRecord]) -> None:
+            if tenant_id == self.down:
+                msg = "no partition"
+                raise ConnectionError(msg)
+            await super().write(tenant_id, records)
+
+    spill = SpillFiles(tmp_path)
+    blocked = uuid.uuid4()
+    kept = spill.write([_record(blocked)])
+    spill.write([_record(uuid.uuid4())])
+    writer = LedgerWriter(_OneTenantDown(blocked), spill, batch_size=10, flush_interval=1)
+    assert await writer.replay() == 1
+    assert spill.pending() == [kept]
+
+
+@pytest.mark.anyio
+async def test_spill_failure_never_raises_into_the_request_path(tmp_path: Path) -> None:
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("x", encoding="utf-8")  # mkdir under a file fails
+    store = _Store()
+    store.fail = True
+    lost: list[int] = []
+    writer = LedgerWriter(
+        store, SpillFiles(blocker / "spill"), batch_size=10, flush_interval=0.01, max_queue=1,
+        on_lost=lost.append,
+    )  # fmt: skip
+    writer.start()
+    writer.submit(_record(uuid.uuid4()))
+    writer.submit(_record(uuid.uuid4()))  # queue full and spill fails: must not raise
+    await writer.stop()  # the writer task survived the failed spill
+    assert sum(lost) == 2
+
+
+def test_permanent_error_classification() -> None:
+    assert is_permanent(asyncpg.exceptions.CharacterNotInRepertoireError("nul"))
+    assert is_permanent(asyncpg.exceptions.NumericValueOutOfRangeError("int4"))
+    assert is_permanent(UnicodeEncodeError("utf-8", "x", 0, 1, "surrogate"))
+    named = asyncpg.exceptions.CheckViolationError("check")
+    named.constraint_name = "request_log_in_tokens_check"
+    assert is_permanent(named)
+    assert not is_permanent(asyncpg.exceptions.CheckViolationError("no partition of relation"))
+    assert not is_permanent(ConnectionError("down"))
+    assert not is_permanent(asyncpg.exceptions.TooManyConnectionsError("busy"))
+
+
+def test_scram_verifier_matches_rfc7677_derivation() -> None:
+    # Known-answer test against an independent derivation of the same RFC 5802 keys.
+    salt = bytes(range(16))
+    verifier = scram_sha256_verifier("pencil", salt=salt)
+    prefix, keys = verifier.split("$", 1)[1].split("$")
+    iterations, b64salt = prefix.split(":")
+    assert verifier.startswith("SCRAM-SHA-256$4096:")
+    assert int(iterations) == 4096
+    assert base64.b64decode(b64salt) == salt
+    salted = hashlib.pbkdf2_hmac("sha256", b"pencil", salt, 4096)
+    stored = hashlib.sha256(hmac.new(salted, b"Client Key", "sha256").digest()).digest()
+    server = hmac.new(salted, b"Server Key", "sha256").digest()
+    assert keys == f"{base64.b64encode(stored).decode()}:{base64.b64encode(server).decode()}"
+    assert "pencil" not in verifier
+    assert scram_sha256_verifier("pencil") != scram_sha256_verifier("pencil")  # random salt

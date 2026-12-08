@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
+import logging
 import os
+import secrets
 import sys
 from datetime import datetime
 from decimal import Decimal
@@ -27,6 +31,10 @@ from nexus.config import Settings
 
 MIGRATIONS_PACKAGE = "nexus.store.migrations"
 APP_ROLE = "nexus_app"
+MIGRATION_LOCK_KEY = 0x4E45585553  # arbitrary constant: serialises concurrent migrate runs
+SCRAM_ITERATIONS = 4096
+
+log = logging.getLogger("nexus.store.migrate")
 
 
 def migration_files() -> list[tuple[str, str]]:
@@ -38,11 +46,29 @@ def migration_files() -> list[tuple[str, str]]:
     )
 
 
+def scram_sha256_verifier(password: str, *, salt: bytes | None = None) -> str:
+    """The SCRAM-SHA-256 verifier Postgres stores (RFC 5802/7677 key derivation).
+
+    Sending the verifier instead of the password keeps the plaintext out of the statement text,
+    so statement logging cannot capture it. Postgres stores a value in this format as-is.
+    """
+    salt = secrets.token_bytes(16) if salt is None else salt
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, SCRAM_ITERATIONS)
+    client_key = hmac.digest(salted, b"Client Key", "sha256")
+    stored_key = hashlib.sha256(client_key).digest()
+    server_key = hmac.digest(salted, b"Server Key", "sha256")
+
+    def b64(data: bytes) -> str:
+        return base64.b64encode(data).decode("ascii")
+
+    return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
 async def ensure_app_role(connection: asyncpg.Connection, password: str) -> None:
     exists = await connection.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", APP_ROLE)
-    literal = await connection.fetchval("SELECT quote_literal($1)", password)
+    literal = await connection.fetchval("SELECT quote_literal($1)", scram_sha256_verifier(password))
     verb = "ALTER" if exists else "CREATE"
-    # Identifier is a constant; the password is quoted by the server.
+    # Identifier is a constant; the verifier is quoted by the server.
     await connection.execute(
         f"{verb} ROLE {APP_ROLE} WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB "
         f"NOCREATEROLE PASSWORD {literal}"
@@ -162,16 +188,28 @@ async def check_owner_role(connection: asyncpg.Connection) -> None:
     if not bypasses:
         msg = "the migration role must be a superuser or have BYPASSRLS"
         raise OwnerRoleError(msg)
+    if await connection.fetchval("SELECT rolsuper FROM pg_roles WHERE rolname = current_user"):
+        # SECURITY DEFINER functions run as their owner; a superuser owner widens the blast
+        # radius of any future defect in them. A non-superuser owner with BYPASSRLS suffices.
+        log.warning(
+            "the schema owner is a superuser; a dedicated non-superuser role with BYPASSRLS "
+            "is recommended outside local development (SECURITY section 5)"
+        )
 
 
 async def migrate(owner_dsn: str, app_password: str, seed_path: Path | None) -> list[str]:
     connection = await asyncpg.connect(owner_dsn)
     try:
         await check_owner_role(connection)
-        await ensure_app_role(connection, app_password)
-        applied = await apply_migrations(connection)
-        if seed_path is not None:
-            await apply_seed(connection, json.loads(seed_path.read_text(encoding="utf-8")))
+        # Session-level lock: two replicas starting together must not both apply a migration.
+        await connection.execute("SELECT pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
+        try:
+            await ensure_app_role(connection, app_password)
+            applied = await apply_migrations(connection)
+            if seed_path is not None:
+                await apply_seed(connection, json.loads(seed_path.read_text(encoding="utf-8")))
+        finally:
+            await connection.execute("SELECT pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
         return applied
     finally:
         await connection.close()
@@ -182,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=Path, default=Path("deploy/seed/registry.json"))
     parser.add_argument("--no-seed", action="store_true")
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = Settings()
     password = os.environ.get("NEXUS_APP_DB_PASSWORD")
     if settings.owner_database_url is None or not password:

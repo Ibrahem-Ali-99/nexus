@@ -48,6 +48,16 @@ class GatewayMetrics:
         self.ledger_spilled = Counter(
             "nexus_ledger_spilled_records", "Usage records spilled to local disk", registry=r
         )
+        self.ledger_dead_lettered = Counter(
+            "nexus_ledger_dead_lettered_records",
+            "Usage records the database rejected, kept in the dead-letter directory",
+            registry=r,
+        )
+        self.ledger_lost = Counter(
+            "nexus_ledger_lost_records",
+            "Usage records that could be neither written nor spilled to disk",
+            registry=r,
+        )
         self.ledger_queue = Gauge(
             "nexus_ledger_queue_depth", "Usage records waiting to be written", registry=r
         )

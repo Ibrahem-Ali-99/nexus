@@ -15,7 +15,8 @@ class UpstreamErrorKind(StrEnum):
     UNAVAILABLE = "unavailable"  # 5xx, connection failure
     TIMEOUT = "timeout"
     REJECTED = "rejected"  # 4xx other than 429: the upstream refused this request
-    PROTOCOL = "protocol"  # malformed upstream response
+    PROTOCOL = "protocol"  # malformed upstream response, or an error event mid-stream
+    MISCONFIGURED = "misconfigured"  # 401/403/404: the operator's credential or model is wrong
 
 
 class UpstreamError(Exception):
