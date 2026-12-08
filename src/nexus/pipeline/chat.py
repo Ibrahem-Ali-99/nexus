@@ -493,6 +493,8 @@ class ChatPipeline:
                 prepared.attempt,
                 deployment.id,
                 amount,
+                project_id=prepared.principal.project_id,
+                api_key_id=prepared.principal.api_key_id,
             )
         )
         try:

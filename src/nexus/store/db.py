@@ -12,6 +12,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -65,6 +66,18 @@ class KeyRecord:
     strict_limits: bool = False  # tenant refuses (503) rather than degrade while Valkey is down
 
 
+# An admin change (nexus.governance) runs its store calls and its audit record in one
+# transaction: inside ``Database.joined``, ``tenant_transaction`` on the same database and tenant
+# yields that transaction's connection instead of opening another. Any other tenant raises.
+_JOINED: ContextVar[tuple[int, uuid.UUID | None, Connection] | None] = ContextVar(
+    "nexus_joined_transaction", default=None
+)
+
+
+class CrossTenantWriteError(RuntimeError):
+    """A store call inside a tenant's change addressed another tenant: a defect, refused."""
+
+
 class Database:
     """Pool of ``nexus_app`` connections. Prepared-statement caching is disabled because the
     transaction-mode pooler may hand each transaction a different server connection."""
@@ -98,10 +111,53 @@ class Database:
         # Rebuilt from its integer (anything but a UUID fails here), so no subclass or string
         # controls the text that is interpolated.
         canonical = uuid.UUID(int=tenant_id.int)
+        joined = _JOINED.get()
+        if joined is not None and joined[0] == id(self):
+            if joined[1] != canonical:
+                raise CrossTenantWriteError
+            yield joined[2]
+            return
         async with self._pool.acquire() as connection:
             await connection.execute(
                 f"BEGIN; SELECT set_config('nexus.tenant_id', '{canonical}', true)"
             )
+            try:
+                yield connection
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await connection.execute("ROLLBACK")
+                raise
+            await connection.execute("COMMIT")
+
+    @asynccontextmanager
+    async def joined(
+        self, tenant_id: uuid.UUID | None, *, operator: bool = False
+    ) -> AsyncIterator[Connection]:
+        """One transaction (tenant context, operator context, or both) that store calls on
+        this database for the same tenant join (see ``_JOINED``)."""
+        if tenant_id is not None:
+            opener = self.tenant_transaction(tenant_id)
+        elif operator:
+            opener = self.operator_transaction()
+        else:
+            msg = "a joined transaction needs a tenant or the operator context"
+            raise ValueError(msg)
+        async with opener as connection:
+            if operator and tenant_id is not None:
+                await connection.execute("SELECT set_config('nexus.operator', 'on', true)")
+            tenant = None if tenant_id is None else uuid.UUID(int=tenant_id.int)
+            token = _JOINED.set((id(self), tenant, connection))
+            try:
+                yield connection
+            finally:
+                _JOINED.reset(token)
+
+    @asynccontextmanager
+    async def operator_transaction(self) -> AsyncIterator[Connection]:
+        """Admin role only: a transaction marked as an operator's (``nexus.operator_context``),
+        for platform-wide control-plane rows. Defence in depth behind the RBAC check."""
+        async with self._pool.acquire() as connection:
+            await connection.execute("BEGIN; SELECT set_config('nexus.operator', 'on', true)")
             try:
                 yield connection
             except BaseException:

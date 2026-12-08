@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import asyncpg
 import pytest
@@ -57,14 +58,19 @@ async def _ledger(database: Database, lease: float = 60.0) -> BudgetLedger:
     return BudgetLedger(database, lease_seconds=lease)
 
 
+def _admin(admin_database: Database, **kwargs: Any) -> BudgetLedger:
+    """Budgets are set through the control-plane role; serving cannot write them (ADR-023)."""
+    return BudgetLedger(admin_database, lease_seconds=60, **kwargs)
+
+
 async def test_concurrent_reservations_across_replicas_never_exceed_a_hard_budget(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     """Budget race: 2 replicas x 60 concurrent attempts compete for a budget that fits 17."""
     other = await _replica()
     try:
         first, second = await _ledger(database), await _ledger(other)
-        await first.set_budget(
+        await _admin(admin_database).set_budget(
             tenants.a, limit_usd=Decimal("1.7"), mode=BudgetMode.HARD, ratio=Decimal("0.8")
         )
         amount = Decimal("0.1")
@@ -85,10 +91,12 @@ async def test_concurrent_reservations_across_replicas_never_exceed_a_hard_budge
 
 
 async def test_settlement_is_idempotent_and_moves_reserved_to_actual(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     ledger = await _ledger(database)
-    await ledger.set_budget(tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1))
+    await _admin(admin_database).set_budget(
+        tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1)
+    )
     reservation = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.5"))
     assert reservation.status is ReserveStatus.RESERVED
     assert await ledger.settle(reservation, Decimal("0.2"))
@@ -104,10 +112,10 @@ async def test_settlement_is_idempotent_and_moves_reserved_to_actual(
 
 
 async def test_concurrent_settle_and_sweep_settle_exactly_once(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     ledger = await _ledger(database, lease=0.0)  # expires at once: the sweeper may race
-    await ledger.set_budget(
+    await _admin(admin_database).set_budget(
         tenants.a, limit_usd=Decimal(10), mode=BudgetMode.HARD, ratio=Decimal(1)
     )
     reservations = [
@@ -128,12 +136,12 @@ async def test_concurrent_settle_and_sweep_settle_exactly_once(
 
 
 async def test_sweeper_settles_crashed_requests_from_durable_usage_or_conservatively(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    admin_database: Database, owner: asyncpg.Connection, database: Database, tenants: Tenants
 ) -> None:
     """A gateway crash leaves reservations open; after the lease the sweeper settles each at the
     durably logged cost when the usage record exists, else at the full reserved amount."""
     ledger = await _ledger(database, lease=0.0)
-    await ledger.set_budget(
+    await _admin(admin_database).set_budget(
         tenants.a, limit_usd=Decimal(10), mode=BudgetMode.HARD, ratio=Decimal(1)
     )
     logged = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.5"))
@@ -167,10 +175,12 @@ async def test_sweeper_settles_crashed_requests_from_durable_usage_or_conservati
 
 
 async def test_budgets_and_reservations_are_tenant_isolated(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    admin_database: Database, owner: asyncpg.Connection, database: Database, tenants: Tenants
 ) -> None:
     ledger = await _ledger(database)
-    await ledger.set_budget(tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1))
+    await _admin(admin_database).set_budget(
+        tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1)
+    )
     await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.5"))
     assert await ledger.view(tenants.b) is None
     async with database.tenant_transaction(tenants.b) as connection:
@@ -200,11 +210,11 @@ async def test_budgets_and_reservations_are_tenant_isolated(
 
 
 async def test_soft_budget_allows_and_alerts_and_a_new_period_rolls_over(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     now = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
     ledger = BudgetLedger(database, lease_seconds=60, clock=lambda: now[0])
-    await ledger.set_budget(
+    await _admin(admin_database, clock=lambda: now[0]).set_budget(
         tenants.a, limit_usd=Decimal(1), mode=BudgetMode.SOFT, ratio=Decimal("0.5")
     )
     quiet = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.4"))
@@ -220,11 +230,13 @@ async def test_soft_budget_allows_and_alerts_and_a_new_period_rolls_over(
 
 
 async def test_unreachable_ledger_fails_closed_except_for_recently_unbudgeted_tenants(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     replica = await _replica()
     ledger = await _ledger(replica)
-    await ledger.set_budget(tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1))
+    await _admin(admin_database).set_budget(
+        tenants.a, limit_usd=Decimal(1), mode=BudgetMode.HARD, ratio=Decimal(1)
+    )
     first = await ledger.reserve(tenants.b, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
     assert first.status is ReserveStatus.UNLIMITED
     await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.1"))
@@ -342,12 +354,12 @@ async def test_redis_state_loss_does_not_break_limits(valkey: redis_asyncio.Redi
 
 
 async def test_sweeper_prices_only_the_final_attempt_from_the_usage_record(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    admin_database: Database, owner: asyncpg.Connection, database: Database, tenants: Tenants
 ) -> None:
     """Review M3: an earlier unsettled attempt on the same deployment keeps its reserved
     amount instead of being charged the successful attempt's cost."""
     ledger = await _ledger(database, lease=0.0)
-    await ledger.set_budget(
+    await _admin(admin_database).set_budget(
         tenants.a, limit_usd=Decimal(10), mode=BudgetMode.HARD, ratio=Decimal(1)
     )
     request = uuid.uuid4()
@@ -377,25 +389,21 @@ async def test_sweeper_prices_only_the_final_attempt_from_the_usage_record(
 
 
 async def test_budget_presence_cache_skips_unbudgeted_tenants_until_invalidated(
-    database: Database, tenants: Tenants
+    admin_database: Database, database: Database, tenants: Tenants
 ) -> None:
     """Part A hardening: an unbudgeted tenant costs no Postgres round trip within the presence
-    TTL; a budget set by another replica applies after invalidation (or the TTL)."""
-    other = await _replica()
-    try:
-        replica, admin = await _ledger(database), await _ledger(other)
-        first = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
-        assert first.status is ReserveStatus.UNLIMITED
-        await admin.set_budget(
-            tenants.a, limit_usd=Decimal("0.5"), mode=BudgetMode.HARD, ratio=Decimal("0.8")
-        )
-        cached = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
-        assert cached.status is ReserveStatus.UNLIMITED  # stale within the TTL, by design
-        replica.invalidate(tenants.a)
-        enforced = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
-        assert enforced.status is ReserveStatus.EXCEEDED
-    finally:
-        await other.close()
+    TTL; a budget set through the admin role applies after invalidation (or the TTL)."""
+    replica = await _ledger(database)
+    first = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+    assert first.status is ReserveStatus.UNLIMITED
+    await _admin(admin_database).set_budget(
+        tenants.a, limit_usd=Decimal("0.5"), mode=BudgetMode.HARD, ratio=Decimal("0.8")
+    )
+    cached = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+    assert cached.status is ReserveStatus.UNLIMITED  # stale within the TTL, by design
+    replica.invalidate(tenants.a)
+    enforced = await replica.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal(1))
+    assert enforced.status is ReserveStatus.EXCEEDED
 
 
 async def test_tenant_transaction_refuses_a_non_uuid_tenant(database: Database) -> None:
@@ -406,12 +414,12 @@ async def test_tenant_transaction_refuses_a_non_uuid_tenant(database: Database) 
 
 
 async def test_retention_purges_only_old_settled_reservations(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    admin_database: Database, owner: asyncpg.Connection, database: Database, tenants: Tenants
 ) -> None:
     """Reservation-table retention: settled rows of long-past periods go; open rows, recent
     rows and anything under the minimum retention stay."""
     ledger = await _ledger(database)
-    await ledger.set_budget(
+    await _admin(admin_database).set_budget(
         tenants.a, limit_usd=Decimal(10), mode=BudgetMode.HARD, ratio=Decimal(1)
     )
     kept_open = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.1"))
@@ -419,8 +427,8 @@ async def test_retention_purges_only_old_settled_reservations(
     await ledger.settle(recent, Decimal("0.05"))
     old_period = date(2025, 1, 1)
     await owner.execute(
-        "INSERT INTO nexus.budget (tenant_id, period_start, limit_usd, mode) "
-        "VALUES ($1, $2, 1, 'hard')",
+        "INSERT INTO nexus.budget (tenant_id, period_start, scope, scope_id, limit_usd, mode) "
+        "VALUES ($1, $2, 'tenant', $1, 1, 'hard')",
         tenants.a,
         old_period,
     )
@@ -428,8 +436,9 @@ async def test_retention_purges_only_old_settled_reservations(
     for i, request_id in enumerate(old_ids):
         await owner.execute(
             "INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, period_start, "
-            "deployment_id, amount, state, settled_amount, settled_by, lease_expires_at) "
-            "VALUES ($1, $2, 1, $3, $4, 0.1, $5, $6, $7, now())",
+            "deployment_id, amount, state, settled_amount, settled_by, lease_expires_at, "
+            "charged_scopes, charged_ids) "
+            "VALUES ($1, $2, 1, $3, $4, 0.1, $5, $6, $7, now(), '{tenant}', ARRAY[$1::uuid])",
             tenants.a,
             request_id,
             old_period,

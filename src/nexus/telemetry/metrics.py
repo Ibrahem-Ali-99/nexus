@@ -97,6 +97,11 @@ class GatewayMetrics:
             "1 while rate limits run locally (Redis down)",
             registry=r,
         )
+        self.invalidation_connected = Gauge(
+            "nexus_invalidation_connected",
+            "1 while the cache-invalidation subscription is live (0: caches bypassed)",
+            registry=r,
+        )
         self.budget = Counter(
             "nexus_budget_events",
             "Budget reservations and settlements by outcome",

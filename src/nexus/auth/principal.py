@@ -53,6 +53,7 @@ class Authenticator:
         env: str,
         ttl_seconds: float,
         clock: Callable[[], float] = time.monotonic,
+        fresh: Callable[[], bool] = lambda: True,
     ) -> None:
         self._lookup = lookup
         self._peppers = peppers
@@ -60,6 +61,11 @@ class Authenticator:
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[bytes, tuple[float, Principal, datetime | None]] = {}
+        # False while cross-replica revocation is not guaranteed (ADR-023): bypass the cache.
+        self._fresh = fresh
+        # Bumped by every invalidation; a read that started before one is not cached (it may
+        # hold the state the invalidation was about).
+        self._generation = 0
 
     async def authenticate(self, authorization: str | None) -> Principal:
         if authorization is None or not authorization.startswith("Bearer "):
@@ -67,7 +73,7 @@ class Authenticator:
         presented = authorization.removeprefix("Bearer ").strip()
         cache_key = hashlib.sha256(presented.encode("utf-8", "surrogatepass")).digest()
         now = self._clock()
-        cached = self._cache.get(cache_key)
+        cached = self._cache.get(cache_key) if self._fresh() else None
         if cached is not None:
             expires, principal, key_expiry = cached
             if now < expires and not _expired(key_expiry):
@@ -79,6 +85,7 @@ class Authenticator:
             raise AuthenticationError from error
         if parsed.env != self._env:
             raise AuthenticationError
+        generation = self._generation
         record = await self._lookup(parsed.prefix)
         if record is None:
             raise AuthenticationError
@@ -100,16 +107,22 @@ class Authenticator:
             key_limits=Limits(*record.key_limits),
             strict_limits=record.strict_limits,
         )
-        if self._ttl > 0:
+        if self._ttl > 0 and generation == self._generation:
             self._cache[cache_key] = (now + self._ttl, principal, record.expires_at)
         return principal
 
     def invalidate_tenant(self, tenant_id: uuid.UUID) -> None:
         """Drop cached principals of a tenant whose allow-list or floors changed."""
+        self._generation += 1
         for cache_key in [k for k, v in self._cache.items() if v[1].tenant_id == tenant_id]:
             del self._cache[cache_key]
 
+    def invalidate_all(self) -> None:
+        self._generation += 1
+        self._cache.clear()
+
     def invalidate_key(self, api_key_id: uuid.UUID) -> None:
+        self._generation += 1
         for cache_key in [k for k, v in self._cache.items() if v[1].api_key_id == api_key_id]:
             del self._cache[cache_key]
 

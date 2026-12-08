@@ -2,7 +2,8 @@
 
 Run after ``docker compose ... up -d postgres pgbouncer`` and ``python -m nexus.store.migrate``
 with ``NEXUS_OWNER_DATABASE_URL`` (owner, direct) and ``NEXUS_DATABASE_URL`` (nexus_app through
-PgBouncer in transaction mode). Skipped when either is unset. Every test creates its own
+PgBouncer in transaction mode) and ``NEXUS_ADMIN_DATABASE_URL`` (nexus_admin,
+direct). Skipped when any is unset. Every test creates its own
 random tenants and removes its rows afterwards.
 """
 
@@ -21,17 +22,20 @@ from nexus.store.db import Database
 
 OWNER_URL = os.environ.get("NEXUS_OWNER_DATABASE_URL")
 APP_URL = os.environ.get("NEXUS_DATABASE_URL")
+ADMIN_URL = os.environ.get("NEXUS_ADMIN_DATABASE_URL")
 
 INTEGRATION_DIR = Path(__file__).parent
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    missing = not (OWNER_URL and APP_URL)
+    missing = not (OWNER_URL and APP_URL and ADMIN_URL)
     if missing and os.environ.get("NEXUS_REQUIRE_INTEGRATION") == "1":
         # The M1 gate and CI must not pass by silently skipping the database suites.
-        msg = "NEXUS_REQUIRE_INTEGRATION=1 but the database URLs are not set"
+        msg = "NEXUS_REQUIRE_INTEGRATION=1 but the database URLs (owner, app, admin) are not set"
         raise pytest.UsageError(msg)
-    skip = pytest.mark.skip(reason="NEXUS_DATABASE_URL / NEXUS_OWNER_DATABASE_URL not set")
+    skip = pytest.mark.skip(
+        reason="NEXUS_DATABASE_URL / NEXUS_OWNER_DATABASE_URL / NEXUS_ADMIN_DATABASE_URL not set"
+    )
     for item in items:
         if item.path.is_relative_to(INTEGRATION_DIR):
             item.add_marker(pytest.mark.integration)
@@ -67,6 +71,17 @@ async def database() -> AsyncIterator[Database]:
         await database.close()
 
 
+@pytest.fixture
+async def admin_database() -> AsyncIterator[Database]:
+    """The control-plane role (nexus_admin, direct): the only role that may change policy."""
+    assert ADMIN_URL
+    database = await Database.connect(ADMIN_URL, min_size=1, max_size=4)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
 TENANT_TABLES = (
     "budget_reservation",
     "budget",
@@ -79,6 +94,7 @@ TENANT_TABLES = (
     "model_deployment",
     "api_key",
     "project",
+    "admin_credential",
 )
 
 

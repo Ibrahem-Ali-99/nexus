@@ -2,8 +2,9 @@
 
 Usage: ``uv run python -m nexus.store.migrate [--seed deploy/seed/registry.json]``
 
-Needs ``NEXUS_OWNER_DATABASE_URL`` (owner role) and ``NEXUS_APP_DB_PASSWORD`` (the password the
-request-serving role ``nexus_app`` gets). Each migration file runs once, in its own
+Needs ``NEXUS_OWNER_DATABASE_URL`` (owner role), ``NEXUS_APP_DB_PASSWORD`` (for the
+request-serving role ``nexus_app``) and ``NEXUS_ADMIN_DB_PASSWORD`` (for ``nexus_admin``, the
+admin API's control-plane role). Each migration file runs once, in its own
 transaction, and is recorded with its SHA-256 so an edited migration is detected.
 """
 
@@ -31,6 +32,7 @@ from nexus.config import Settings
 
 MIGRATIONS_PACKAGE = "nexus.store.migrations"
 APP_ROLE = "nexus_app"
+ADMIN_ROLE = "nexus_admin"  # the admin API's control-plane role (migration 0006, ADR-023)
 MIGRATION_LOCK_KEY = 0x4E45585553  # arbitrary constant: serialises concurrent migrate runs
 SCRAM_ITERATIONS = 4096
 
@@ -64,14 +66,17 @@ def scram_sha256_verifier(password: str, *, salt: bytes | None = None) -> str:
     return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
-async def ensure_app_role(connection: asyncpg.Connection, password: str) -> None:
-    exists = await connection.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", APP_ROLE)
+async def ensure_role(connection: asyncpg.Connection, role: str, password: str) -> None:
+    if role not in {APP_ROLE, ADMIN_ROLE}:
+        msg = f"unknown role {role!r}"
+        raise ValueError(msg)
+    exists = await connection.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", role)
     literal = await connection.fetchval("SELECT quote_literal($1)", scram_sha256_verifier(password))
     verb = "ALTER" if exists else "CREATE"
-    # Identifier is a constant; the verifier is quoted by the server.
+    # The identifier is one of two constants; the verifier is quoted by the server.
     await connection.execute(
-        f"{verb} ROLE {APP_ROLE} WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB "
-        f"NOCREATEROLE PASSWORD {literal}"
+        f"{verb} ROLE {role} WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB "
+        f"NOCREATEROLE NOINHERIT PASSWORD {literal}"
     )
 
 
@@ -197,14 +202,17 @@ async def check_owner_role(connection: asyncpg.Connection) -> None:
         )
 
 
-async def migrate(owner_dsn: str, app_password: str, seed_path: Path | None) -> list[str]:
+async def migrate(
+    owner_dsn: str, app_password: str, seed_path: Path | None, *, admin_password: str
+) -> list[str]:
     connection = await asyncpg.connect(owner_dsn)
     try:
         await check_owner_role(connection)
         # Session-level lock: two replicas starting together must not both apply a migration.
         await connection.execute("SELECT pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
         try:
-            await ensure_app_role(connection, app_password)
+            await ensure_role(connection, APP_ROLE, app_password)
+            await ensure_role(connection, ADMIN_ROLE, admin_password)
             applied = await apply_migrations(connection)
             if seed_path is not None:
                 await apply_seed(connection, json.loads(seed_path.read_text(encoding="utf-8")))
@@ -223,14 +231,22 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = Settings()
     password = os.environ.get("NEXUS_APP_DB_PASSWORD")
-    if settings.owner_database_url is None or not password:
-        print("set NEXUS_OWNER_DATABASE_URL and NEXUS_APP_DB_PASSWORD", file=sys.stderr)
+    admin_password = os.environ.get("NEXUS_ADMIN_DB_PASSWORD")
+    if settings.owner_database_url is None or not password or not admin_password:
+        print(
+            "set NEXUS_OWNER_DATABASE_URL, NEXUS_APP_DB_PASSWORD and NEXUS_ADMIN_DB_PASSWORD",
+            file=sys.stderr,
+        )
+        return 2
+    if admin_password == password:
+        print("NEXUS_ADMIN_DB_PASSWORD must differ from NEXUS_APP_DB_PASSWORD", file=sys.stderr)
         return 2
     applied = asyncio.run(
         migrate(
             settings.owner_database_url.get_secret_value(),
             password,
             None if args.no_seed else args.seed,
+            admin_password=admin_password,
         )
     )
     print(f"applied migrations: {applied or 'none (up to date)'}")

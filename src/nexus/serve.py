@@ -18,7 +18,9 @@ import threading
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
+from datetime import timedelta
 from types import FrameType
+from typing import cast
 
 import httpx
 import redis.asyncio as redis_asyncio
@@ -34,7 +36,9 @@ from nexus.api.app import (
 from nexus.auth.admin import AdminAuthenticator, KeyService
 from nexus.auth.keys import Peppers
 from nexus.auth.principal import Authenticator
-from nexus.config import Settings, get_settings
+from nexus.config import Settings, describe, get_settings
+from nexus.governance.invalidation import Event, InvalidationBus, Kind, RedisLike
+from nexus.governance.service import Governance
 from nexus.metering.budget import BudgetLedger
 from nexus.metering.ledger import (
     LedgerWriter,
@@ -85,10 +89,14 @@ class Runtime:
     budget: BudgetLedger
     sweep_interval: float
     redis: redis_asyncio.Redis | None = None
+    bus: InvalidationBus | None = None
+    admin_database: Database | None = None
     _sweeper: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         self.ledger.start()
+        if self.bus is not None:
+            self.bus.start()
         self._sweeper = asyncio.create_task(self._sweep_forever(), name="nexus-budget-sweeper")
 
     async def _sweep_forever(self) -> None:
@@ -110,6 +118,10 @@ class Runtime:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._sweeper
         await self.gateway.pipeline.aclose()  # pending settlements and slot releases
+        if self.bus is not None:
+            await self.bus.stop()
+        if self.admin_database is not None:
+            await self.admin_database.close()
         if self.redis is not None:
             await self.redis.aclose()
         await self.ledger.stop()
@@ -131,11 +143,34 @@ async def build_runtime(settings: Settings) -> Runtime:
     database = await Database.connect(settings.database_url.get_secret_value())
     metrics = GatewayMetrics()
     drain = Drain()
+    redis = None
+    if settings.redis_url is not None:
+        redis = redis_asyncio.from_url(
+            settings.redis_url.get_secret_value(),
+            socket_timeout=0.25,
+            socket_connect_timeout=0.25,
+        )
+    else:
+        log.warning("NEXUS_REDIS_URL is unset: rate limits are enforced per replica only")
+    # Caches are bound to the bus below; until its subscription is live they are bypassed.
+    caches = _Caches()
+    bus = InvalidationBus(
+        cast("RedisLike | None", redis),
+        replicas=settings.replica_count,
+        apply=caches.apply,
+        reset=caches.reset,
+        on_state=lambda up: metrics.invalidation_connected.set(1 if up else 0),
+    )
+
+    def fresh() -> bool:
+        return bus.fresh
+
     authenticator = Authenticator(
         database.auth_lookup,
         peppers,
         env=settings.env.value,
         ttl_seconds=settings.auth_cache_ttl_seconds,
+        fresh=fresh,
     )
     strict, private, plain = (
         guarded_client(
@@ -157,22 +192,15 @@ async def build_runtime(settings: Settings) -> Runtime:
         retention_cutoff=lambda: retention_cutoff(settings.usage_retention_months),
     )
     metrics.ledger_queue.set_function(lambda: ledger.queued)
-    registry = Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds)
-    routes = RouteStore(database, ttl_seconds=settings.registry_cache_ttl_seconds)
+    registry = Registry(database, ttl_seconds=settings.registry_cache_ttl_seconds, fresh=fresh)
+    routes = RouteStore(database, ttl_seconds=settings.registry_cache_ttl_seconds, fresh=fresh)
     budget = BudgetLedger(
         database,
         lease_seconds=settings.upstream_total_timeout_seconds
         + settings.budget_lease_margin_seconds,
+        fresh=fresh,
     )
-    redis = None
-    if settings.redis_url is not None:
-        redis = redis_asyncio.from_url(
-            settings.redis_url.get_secret_value(),
-            socket_timeout=0.25,
-            socket_connect_timeout=0.25,
-        )
-    else:
-        log.warning("NEXUS_REDIS_URL is unset: rate limits are enforced per replica only")
+    caches.bind(authenticator, registry, routes, budget)
     limiter = RateLimiter(
         redis,
         replicas=settings.replica_count,
@@ -231,19 +259,35 @@ async def build_runtime(settings: Settings) -> Runtime:
         max_request_bytes=settings.max_request_bytes,
     )
     admin_token = settings.admin_token.get_secret_value() if settings.admin_token else None
-    admin = AdminServices(
-        admin=AdminAuthenticator(admin_token, bootstrap=settings.dev_bootstrap),
-        keys=KeyService(database, peppers, env=settings.env.value),
-        authenticator=authenticator,
-        metrics=metrics,
-        drain=drain,
-        ready=ready,
-        routes=routes,
-        decisions=DecisionReader(database),
-        visible_aliases=lambda tenant_id: _aliases(registry, tenant_id),
-        budgets=budget,
-        limits=LimitStore(database),
-    )
+    static = AdminAuthenticator(admin_token, bootstrap=settings.dev_bootstrap)
+    admin_database: Database | None = None
+    if settings.admin_database_url is None:
+        log.warning("NEXUS_ADMIN_DATABASE_URL is unset: the admin API refuses every request")
+        admin = AdminServices(
+            admin=static, keys=None, authenticator=authenticator, metrics=metrics,
+            drain=drain, ready=ready,
+        )  # fmt: skip
+    else:
+        admin_database = await Database.connect(settings.admin_database_url.get_secret_value())
+        # Control-plane stores run as nexus_admin and never share the request caches.
+        admin = AdminServices(
+            admin=static,
+            keys=KeyService(admin_database, peppers, env=settings.env.value),
+            authenticator=authenticator,
+            metrics=metrics,
+            drain=drain,
+            ready=ready,
+            routes=RouteStore(admin_database, ttl_seconds=0),
+            decisions=DecisionReader(admin_database),
+            visible_aliases=lambda tenant_id: _aliases(registry, tenant_id),
+            budgets=BudgetLedger(admin_database, lease_seconds=1, presence_cache_seconds=0),
+            limits=LimitStore(admin_database),
+            governance=Governance(
+                admin_database, peppers, env=settings.env.value, static_check=static, bus=bus
+            ),
+            key_rotation_grace=timedelta(seconds=settings.key_rotation_grace_seconds),
+            configuration=lambda: describe(settings),
+        )
     return Runtime(
         database,
         ledger,
@@ -253,7 +297,44 @@ async def build_runtime(settings: Settings) -> Runtime:
         budget=budget,
         sweep_interval=settings.budget_sweep_interval_seconds,
         redis=redis,
+        bus=bus,
+        admin_database=admin_database,
     )
+
+
+class _Caches:
+    """Applies invalidation events to this replica's caches (ADR-023)."""
+
+    def __init__(self) -> None:
+        self._bound: tuple[Authenticator, Registry, RouteStore, BudgetLedger] | None = None
+
+    def bind(
+        self, auth: Authenticator, registry: Registry, routes: RouteStore, budget: BudgetLedger
+    ) -> None:
+        self._bound = (auth, registry, routes, budget)
+
+    def apply(self, event: Event) -> None:
+        if self._bound is None:
+            return
+        auth, registry, routes, budget = self._bound
+        if event.kind is Kind.KEY and event.id is not None:
+            auth.invalidate_key(event.id)
+        elif event.kind is Kind.TENANT and event.id is not None:
+            auth.invalidate_tenant(event.id)
+            registry.invalidate(event.id)
+            routes.invalidate(event.id)
+            budget.invalidate(event.id)
+        else:  # deployments, or an event without an id: drop everything
+            self.reset()
+
+    def reset(self) -> None:
+        if self._bound is None:
+            return
+        auth, registry, routes, budget = self._bound
+        auth.invalidate_all()
+        registry.invalidate()
+        routes.invalidate()
+        budget.invalidate()
 
 
 async def _aliases(registry: Registry, tenant_id: uuid.UUID) -> frozenset[str]:

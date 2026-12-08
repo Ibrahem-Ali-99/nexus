@@ -74,17 +74,25 @@ class RouteStore:
         *,
         ttl_seconds: float,
         clock: Callable[[], float] = time.monotonic,
+        fresh: Callable[[], bool] = lambda: True,
     ) -> None:
         self._database = database
         self._ttl = ttl_seconds
         self._clock = clock
+        # ``fresh``: False while cross-replica invalidation is not guaranteed (ADR-023); the
+        # cache is then bypassed and every call reads Postgres.
+        self._fresh = fresh
+        # Bumped by every invalidation; a read that started before one is not cached (it may
+        # hold the state the invalidation was about).
+        self._generation = 0
         self._cache: dict[uuid.UUID, tuple[float, dict[str, ActiveRoute]]] = {}
 
     async def active(self, tenant_id: uuid.UUID) -> dict[str, ActiveRoute]:
         now = self._clock()
-        cached = self._cache.get(tenant_id)
+        cached = self._cache.get(tenant_id) if self._fresh() else None
         if cached is not None and now < cached[0]:
             return cached[1]
+        generation = self._generation
         async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
             rows = await conn.fetch(ACTIVE_QUERY)
         routes: dict[str, ActiveRoute] = {}
@@ -110,11 +118,16 @@ class RouteStore:
                     },
                 )
                 routes[name] = ActiveRoute(name, version, {}, None, str(error)[:200])
-        self._cache[tenant_id] = (now + self._ttl, routes)
+        if generation == self._generation:
+            self._cache[tenant_id] = (now + self._ttl, routes)
         return routes
 
-    def invalidate(self, tenant_id: uuid.UUID) -> None:
-        self._cache.pop(tenant_id, None)
+    def invalidate(self, tenant_id: uuid.UUID | None = None) -> None:
+        self._generation += 1
+        if tenant_id is None:
+            self._cache.clear()
+        else:
+            self._cache.pop(tenant_id, None)
 
     async def create(
         self,

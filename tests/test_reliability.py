@@ -155,7 +155,13 @@ class MemoryLedger:
     amounts: list[Decimal] = field(default_factory=list)
 
     async def reserve(
-        self, tenant: uuid.UUID, request: uuid.UUID, attempt: int, dep: uuid.UUID, amount: Decimal
+        self,
+        tenant: uuid.UUID,
+        request: uuid.UUID,
+        attempt: int,
+        dep: uuid.UUID,
+        amount: Decimal,
+        **scopes: object,
     ) -> Reservation:
         if self.down:
             from nexus.metering.budget import BudgetUnavailableError  # noqa: PLC0415
@@ -782,9 +788,9 @@ async def test_cancellation_during_the_reservation_does_not_leak_it() -> None:
     """Security review L1: a reservation committed after the client left is released."""
 
     class SlowLedger(MemoryLedger):
-        async def reserve(self, *args: Any) -> Reservation:
+        async def reserve(self, *args: Any, **kwargs: Any) -> Reservation:
             await asyncio.sleep(0.05)
-            return await super().reserve(*args)
+            return await super().reserve(*args, **kwargs)
 
     ledger = SlowLedger(limit=Decimal(1))
     h = _harness([_deployment("a")], ledger=ledger)

@@ -6,9 +6,12 @@ Values are read once at process start and treated as immutable.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import get_args
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +43,9 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     # Schema-owner connection, used only by the migration CLI, never by the gateway.
     owner_database_url: SecretStr | None = None
+    # Control-plane connection (role nexus_admin, direct to Postgres), used only by the admin
+    # API. Without it the admin API refuses every request with 503 (ADR-023).
+    admin_database_url: SecretStr | None = None
     redis_url: SecretStr | None = None
     dev_bootstrap: bool = Field(
         default=False,
@@ -80,6 +86,10 @@ class Settings(BaseSettings):
     partition_months_ahead: int = Field(default=12, ge=1, le=60)
     usage_retention_months: int = Field(default=13, ge=1)
     reservation_retention_days: int = Field(default=90, ge=35)
+    # How long a rotated key keeps working so clients can switch (ADR-023); 0 = immediately.
+    tenant_purge_grace_days: int = Field(default=30, ge=1, le=3650)
+    audit_retention_days: int = Field(default=400, ge=365)
+    key_rotation_grace_seconds: int = Field(default=3600, ge=0, le=7 * 86400)
     # M4 reliability and budgets (RL-1..RL-6, AC-2, AC-3). Timeouts: time to the upstream's
     # response head (streams) and total request time; the output cap is injected upstream when
     # the client sets none, and bounds the reserved worst case.
@@ -118,6 +128,24 @@ class Settings(BaseSettings):
         if self.admin_token is not None and "CHANGE_ME" in self.admin_token.get_secret_value():
             msg = "NEXUS_ADMIN_TOKEN still holds the .env.example placeholder; generate a token"
             raise ValueError(msg)
+
+
+def describe(settings: Settings) -> dict[str, object]:
+    """The effective configuration for operators (ADR-023): secrets appear only as
+    ``"configured"`` or null, never their value or a hash of it. ``fingerprint`` hashes the
+    non-secret values so replicas can be compared for drift."""
+    values: dict[str, object] = {}
+    public: dict[str, object] = {}
+    for name, field in sorted(Settings.model_fields.items()):
+        value = getattr(settings, name)
+        annotation = field.annotation
+        if annotation is SecretStr or SecretStr in get_args(annotation):
+            values[name] = None if value is None else "configured"
+            continue  # set or not, secrets never move the fingerprint
+        shown = value if value is None or isinstance(value, bool | int | float) else str(value)
+        values[name] = public[name] = shown
+    digest = hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()
+    return {"settings": values, "fingerprint": digest}
 
 
 @lru_cache(maxsize=1)

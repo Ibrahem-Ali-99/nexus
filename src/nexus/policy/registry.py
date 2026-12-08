@@ -39,17 +39,25 @@ class Registry:
         *,
         ttl_seconds: float,
         clock: Callable[[], float] = time.monotonic,
+        fresh: Callable[[], bool] = lambda: True,
     ) -> None:
         self._database = database
         self._ttl = ttl_seconds
         self._clock = clock
+        # ``fresh``: False while cross-replica invalidation is not guaranteed (ADR-023); the
+        # cache is then bypassed and every call reads Postgres.
+        self._fresh = fresh
+        # Bumped by every invalidation; a read that started before one is not cached (it may
+        # hold the state the invalidation was about).
+        self._generation = 0
         self._cache: dict[uuid.UUID, tuple[float, dict[str, Deployment]]] = {}
 
     async def deployments(self, tenant_id: uuid.UUID) -> dict[str, Deployment]:
         now = self._clock()
-        cached = self._cache.get(tenant_id)
+        cached = self._cache.get(tenant_id) if self._fresh() else None
         if cached is not None and now < cached[0]:
             return cached[1]
+        generation = self._generation
         async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
             rows = await conn.fetch(REGISTRY_QUERY)
         by_alias: dict[str, Deployment] = {}
@@ -77,5 +85,14 @@ class Registry:
                 max_concurrency=row["max_concurrency"],
                 tokens_per_minute=row["tokens_per_minute"],
             )
-        self._cache[tenant_id] = (now + self._ttl, by_alias)
+        if generation == self._generation:
+            self._cache[tenant_id] = (now + self._ttl, by_alias)
         return by_alias
+
+    def invalidate(self, tenant_id: uuid.UUID | None = None) -> None:
+        self._generation += 1
+        """Drop one tenant's view, or every view (a global deployment changed)."""
+        if tenant_id is None:
+            self._cache.clear()
+        else:
+            self._cache.pop(tenant_id, None)

@@ -18,6 +18,9 @@ import secrets
 from dataclasses import dataclass
 
 KEY_PATTERN = re.compile(r"^nx-([a-z]{2,12})-([0-9a-f]{16})-([A-Za-z0-9_-]{43})$")
+# Admin credentials (ADR-023): the same scheme under a distinct tag, so a client key can never
+# be presented as an admin credential or the reverse.
+ADMIN_PATTERN = re.compile(r"^nxa-([a-z]{2,12})-([0-9a-f]{16})-([A-Za-z0-9_-]{43})$")
 SECRET_BYTES = 32
 MIN_PEPPER_BYTES = 32
 
@@ -75,14 +78,14 @@ class Peppers:
         return f"Peppers(ids={sorted(self._peppers)}, current={self.current})"
 
 
-def parse_key(text: str) -> ParsedKey:
-    match = KEY_PATTERN.fullmatch(text)
+def parse_key(text: str, *, admin: bool = False) -> ParsedKey:
+    match = (ADMIN_PATTERN if admin else KEY_PATTERN).fullmatch(text)
     if match is None:
         raise InvalidKeyFormatError
     return ParsedKey(env=match.group(1), prefix=match.group(2), secret=match.group(3))
 
 
-def issue_key(env: str, peppers: Peppers) -> IssuedKey:
+def issue_key(env: str, peppers: Peppers, *, admin: bool = False) -> IssuedKey:
     prefix = secrets.token_hex(8)
     secret = base64.urlsafe_b64encode(secrets.token_bytes(SECRET_BYTES)).decode("ascii")
     secret = secret.rstrip("=")
@@ -90,8 +93,8 @@ def issue_key(env: str, peppers: Peppers) -> IssuedKey:
     if digest is None:  # pragma: no cover - Peppers guarantees the current id exists
         msg = "current pepper missing"
         raise RuntimeError(msg)
-    plaintext = f"nx-{env}-{prefix}-{secret}"
-    parse_key(plaintext)  # the format is a contract; fail loudly if it ever drifts
+    plaintext = f"{'nxa' if admin else 'nx'}-{env}-{prefix}-{secret}"
+    parse_key(plaintext, admin=admin)  # the format is a contract; fail loudly if it drifts
     return IssuedKey(plaintext=plaintext, prefix=prefix, hash=digest, pepper_id=peppers.current)
 
 

@@ -92,6 +92,14 @@ class BudgetMode(StrEnum):
     SOFT = "soft"
 
 
+class BudgetScope(StrEnum):
+    """M6: a budget applies to the whole tenant, one project or one API key (ADR-023)."""
+
+    TENANT = "tenant"
+    PROJECT = "project"
+    KEY = "key"
+
+
 class ReserveStatus(StrEnum):
     RESERVED = "reserved"
     UNLIMITED = "unlimited"  # the tenant has no budget: nothing to reserve
@@ -130,6 +138,7 @@ class BudgetLedger:
         lease_seconds: float,
         no_budget_cache_seconds: float = 60.0,
         presence_cache_seconds: float = 10.0,
+        fresh: Callable[[], bool] = lambda: True,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -141,6 +150,10 @@ class BudgetLedger:
         # ledger, or announced by invalidate(), applies at once; one set on another replica
         # applies within this TTL unless invalidation reaches this replica first.
         self._presence_ttl = presence_cache_seconds
+        self._fresh = fresh  # False: the presence cache is bypassed (ADR-023)
+        # Bumped by every invalidation; a read that started before one is not cached (it may
+        # hold the state the invalidation was about).
+        self._generation = 0
         self._clock = clock
         self._monotonic = monotonic
         # Tenants seen without any budget, so a Postgres outage can still serve them (RL-6:
@@ -154,39 +167,50 @@ class BudgetLedger:
         attempt: int,
         deployment_id: uuid.UUID,
         amount: Decimal,
+        *,
+        project_id: uuid.UUID | None = None,
+        api_key_id: uuid.UUID | None = None,
     ) -> Reservation:
+        """Reserve ``amount`` against every budget that applies to the request (tenant, its
+        project, its key): all of them or none, in one statement (ADR-023)."""
         now = self._clock()
         period = period_of(now)
         seen = self._unbudgeted.get(tenant_id)
-        if seen is not None and self._monotonic() - seen <= self._presence_ttl:
+        if seen is not None and self._fresh() and self._monotonic() - seen <= self._presence_ttl:
             return Reservation(tenant_id, request_id, attempt, Decimal(0), ReserveStatus.UNLIMITED)
         lease = now + self._lease
+        generation = self._generation
         try:
             async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
-                row = await _take_and_record(
-                    conn, tenant_id, period, amount, request_id, attempt, deployment_id, lease
-                )
-                if row is None:
-                    exists = await conn.fetchval(
-                        "SELECT 1 FROM nexus.budget WHERE tenant_id = $1 AND period_start = $2",
-                        tenant_id,
-                        period,
+                take = _Take(tenant_id, period, amount, request_id, attempt, deployment_id, lease,
+                             project_id, api_key_id)  # fmt: skip
+                row = await take.run(conn)
+                if row.period_rows == 0:
+                    # A new period (or no budget at all): open every scope at once, then retry.
+                    opened = await conn.fetchval(
+                        "SELECT nexus.budget_roll_over($1, $2)", tenant_id, period
                     )
-                    if exists is None and await _roll_over(conn, tenant_id, period):
-                        row = await _take_and_record(
-                            conn, tenant_id, period, amount, request_id, attempt, deployment_id,
-                            lease,
-                        )  # fmt: skip
-                        exists = 1
-                    if row is None:
-                        if exists is None:
-                            self._unbudgeted[tenant_id] = self._monotonic()
-                            return Reservation(
-                                tenant_id, request_id, attempt, Decimal(0), ReserveStatus.UNLIMITED
-                            )
+                    if opened:
+                        row = await take.run(conn)
+                    elif (
+                        not await conn.fetchval(
+                            "SELECT EXISTS (SELECT 1 FROM nexus.budget WHERE tenant_id = $1)",
+                            tenant_id,
+                        )
+                        and generation == self._generation
+                    ):
+                        self._unbudgeted[tenant_id] = self._monotonic()
+                if row.charged == 0:
+                    if row.applicable == 0:
+                        return Reservation(
+                            tenant_id, request_id, attempt, Decimal(0), ReserveStatus.UNLIMITED
+                        )
+                    if not row.fits:
                         return Reservation(
                             tenant_id, request_id, attempt, amount, ReserveStatus.EXCEEDED
                         )
+                    msg = "budget reservation applicable but not charged"  # defect guard
+                    raise RuntimeError(msg)
         except StoreUnavailableError as error:
             seen = self._unbudgeted.get(tenant_id)
             if seen is not None and self._monotonic() - seen <= self._no_budget_ttl:
@@ -195,10 +219,8 @@ class BudgetLedger:
                 )
             raise BudgetUnavailableError(str(error)) from error
         self._unbudgeted.pop(tenant_id, None)
-        mode, limit, spent, reserved, ratio = row
-        soft_alert = mode == BudgetMode.SOFT and spent + reserved >= limit * ratio
         return Reservation(
-            tenant_id, request_id, attempt, amount, ReserveStatus.RESERVED, soft_alert
+            tenant_id, request_id, attempt, amount, ReserveStatus.RESERVED, row.soft_alert
         )
 
     async def settle(self, reservation: Reservation, actual: Decimal) -> bool:
@@ -257,15 +279,22 @@ class BudgetLedger:
                         settled += 1
         return settled
 
-    async def view(self, tenant_id: uuid.UUID) -> BudgetView | None:
+    async def view(
+        self,
+        tenant_id: uuid.UUID,
+        scope: BudgetScope = BudgetScope.TENANT,
+        scope_id: uuid.UUID | None = None,
+    ) -> BudgetView | None:
         period = period_of(self._clock())
         async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
             row = await conn.fetchrow(
                 "SELECT period_start, limit_usd, mode, soft_alert_ratio, reserved, spent "
                 "FROM nexus.budget WHERE tenant_id = $1 AND period_start <= $2 "
-                "ORDER BY period_start DESC LIMIT 1",
+                "AND scope = $3 AND scope_id = $4 ORDER BY period_start DESC LIMIT 1",
                 tenant_id,
                 period,
+                scope.value,
+                scope_id or tenant_id,
             )
         if row is None:
             return None
@@ -280,83 +309,141 @@ class BudgetLedger:
         )
 
     async def set_budget(
-        self, tenant_id: uuid.UUID, *, limit_usd: Decimal, mode: BudgetMode, ratio: Decimal
+        self,
+        tenant_id: uuid.UUID,
+        *,
+        limit_usd: Decimal,
+        mode: BudgetMode,
+        ratio: Decimal,
+        scope: BudgetScope = BudgetScope.TENANT,
+        scope_id: uuid.UUID | None = None,
+        connection: object | None = None,
     ) -> None:
-        """Set the limit for the current and later periods; spent and reserved are kept."""
+        """Set the limit for the current and later periods; spent and reserved are kept. The
+        period is first opened for every existing scope, so a budget added mid-period never
+        leaves another scope un-rolled. ``connection``: run inside the caller's transaction
+        (the admin API's, which also writes the audit record)."""
         period = period_of(self._clock())
-        async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
-            await conn.execute(
-                "INSERT INTO nexus.budget (tenant_id, period_start, limit_usd, mode, "
-                "soft_alert_ratio) VALUES ($1, $2, $3, $4, $5) "
-                "ON CONFLICT (tenant_id, period_start) DO UPDATE SET limit_usd = $3, mode = $4, "
-                "soft_alert_ratio = $5, updated_at = now()",
-                tenant_id,
-                period,
-                limit_usd,
-                mode.value,
-                ratio,
-            )
+        if connection is not None:
+            await _upsert_budget(connection, tenant_id, period, limit_usd, mode, ratio, scope,
+                                 scope_id or tenant_id)  # fmt: skip
+        else:
+            async with (
+                unavailable_as_error(),
+                self._database.tenant_transaction(tenant_id) as conn,
+            ):
+                await _upsert_budget(conn, tenant_id, period, limit_usd, mode, ratio, scope,
+                                     scope_id or tenant_id)  # fmt: skip
         self._unbudgeted.pop(tenant_id, None)
 
-    def invalidate(self, tenant_id: uuid.UUID) -> None:
-        """Forget the cached "no budget" state of a tenant (a budget was set elsewhere)."""
-        self._unbudgeted.pop(tenant_id, None)
+    def invalidate(self, tenant_id: uuid.UUID | None = None) -> None:
+        """Forget the cached "no budget" state of a tenant (a budget was set elsewhere), or of
+        every tenant. The outage fallback (served without reservation) is dropped too, so a
+        tenant that now has a budget is never served unreserved."""
+        self._generation += 1
+        if tenant_id is None:
+            self._unbudgeted.clear()
+        else:
+            self._unbudgeted.pop(tenant_id, None)
 
 
-async def _take_and_record(  # noqa: PLR0917 (one statement's parameters)
+@dataclass(frozen=True)
+class _Taken:
+    period_rows: int  # budget rows of the tenant for the period (0: period not opened yet)
+    applicable: int  # rows that apply to this request
+    fits: bool
+    charged: int  # rows charged (== applicable when reserved, else 0)
+    soft_alert: bool
+
+
+@dataclass(frozen=True)
+class _Take:
+    tenant_id: uuid.UUID
+    period: date
+    amount: Decimal
+    request_id: uuid.UUID
+    attempt: int
+    deployment_id: uuid.UUID
+    lease_expires_at: datetime
+    project_id: uuid.UUID | None
+    api_key_id: uuid.UUID | None
+
+    async def run(self, conn: object) -> _Taken:
+        """One statement: lock the applicable rows in a fixed order (scope, scope_id; the same
+        order settlement uses, so concurrent requests cannot deadlock), take the amount from
+        all of them only if every hard one fits, and record which scopes were charged."""
+        row = await conn.fetchrow(  # type: ignore[attr-defined]
+            "WITH target AS ("
+            " SELECT scope, scope_id, mode, limit_usd, spent, reserved, soft_alert_ratio "
+            " FROM nexus.budget WHERE tenant_id = $1 AND period_start = $2 AND ("
+            "  (scope = 'tenant' AND scope_id = $1) OR (scope = 'project' AND scope_id = $8) "
+            "  OR (scope = 'key' AND scope_id = $9)) "
+            " ORDER BY scope, scope_id FOR UPDATE), "
+            "verdict AS ("
+            " SELECT count(*) AS n, "
+            " coalesce(bool_and(mode = 'soft' OR spent + reserved + $3 <= limit_usd), true) "
+            "  AS fits, "
+            " coalesce(bool_or(mode = 'soft' AND spent + reserved + $3 >= limit_usd "
+            "  * soft_alert_ratio), false) AS soft_alert, "
+            " array_agg(scope ORDER BY scope, scope_id) AS scopes, "
+            " array_agg(scope_id ORDER BY scope, scope_id) AS ids FROM target), "
+            "taken AS ("
+            " UPDATE nexus.budget AS b SET reserved = b.reserved + $3, updated_at = now() "
+            " FROM target AS t, verdict AS v WHERE v.fits AND v.n > 0 AND b.tenant_id = $1 "
+            " AND b.period_start = $2 AND b.scope = t.scope AND b.scope_id = t.scope_id "
+            " RETURNING 1), "
+            "recorded AS ("
+            " INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, "
+            " period_start, deployment_id, amount, lease_expires_at, charged_scopes, "
+            " charged_ids) SELECT $1, $4, $5, $2, $6, $3, $7, v.scopes, v.ids FROM verdict AS v "
+            " WHERE v.fits AND v.n > 0 RETURNING 1) "
+            "SELECT (SELECT count(*) FROM nexus.budget WHERE tenant_id = $1 "
+            " AND period_start = $2) AS period_rows, v.n, v.fits, v.soft_alert, "
+            " (SELECT count(*) FROM taken) AS charged, (SELECT count(*) FROM recorded) AS rec "
+            "FROM verdict AS v",
+            self.tenant_id,
+            self.period,
+            self.amount,
+            self.request_id,
+            self.attempt,
+            self.deployment_id,
+            self.lease_expires_at,
+            self.project_id,
+            self.api_key_id,
+        )
+        if row["charged"] and (row["charged"] != row["n"] or row["rec"] != 1):
+            # Defect guard: a partial take must never commit (the transaction rolls back).
+            msg = "budget reservation charged a partial set of scopes"
+            raise RuntimeError(msg)
+        return _Taken(row["period_rows"], row["n"], row["fits"], row["charged"], row["soft_alert"])
+
+
+async def _upsert_budget(  # noqa: PLR0917 (one statement's parameters)
     conn: object,
     tenant_id: uuid.UUID,
     period: date,
-    amount: Decimal,
-    request_id: uuid.UUID,
-    attempt: int,
-    deployment_id: uuid.UUID,
-    lease_expires_at: datetime,
-) -> tuple[str, Decimal, Decimal, Decimal, Decimal] | None:
-    """Take ``amount`` from the period's budget and write the reservation row in one statement
-    (one round trip, and the budget row is locked only until COMMIT). The INSERT runs only if
-    the conditional UPDATE matched, so both happen or neither does."""
-    row = await conn.fetchrow(  # type: ignore[attr-defined]
-        "WITH taken AS ("
-        " UPDATE nexus.budget SET reserved = reserved + $3, updated_at = now() "
-        " WHERE tenant_id = $1 AND period_start = $2 "
-        " AND (mode = 'soft' OR spent + reserved + $3 <= limit_usd) "
-        " RETURNING mode, limit_usd, spent, reserved, soft_alert_ratio), "
-        "recorded AS ("
-        " INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, period_start, "
-        " deployment_id, amount, lease_expires_at) "
-        " SELECT $1, $4, $5, $2, $6, $3, $7 FROM taken RETURNING 1) "
-        "SELECT taken.*, (SELECT count(*) FROM recorded) AS recorded FROM taken",
+    limit_usd: Decimal,
+    mode: BudgetMode,
+    ratio: Decimal,
+    scope: BudgetScope,
+    scope_id: uuid.UUID,
+) -> None:
+    await conn.fetchval(  # type: ignore[attr-defined]
+        "SELECT nexus.budget_roll_over($1, $2)", tenant_id, period
+    )
+    await conn.execute(  # type: ignore[attr-defined]
+        "INSERT INTO nexus.budget (tenant_id, period_start, scope, scope_id, limit_usd, mode, "
+        "soft_alert_ratio) VALUES ($1, $2, $3, $4, $5, $6, $7) "
+        "ON CONFLICT (tenant_id, period_start, scope, scope_id) DO UPDATE SET limit_usd = $5, "
+        "mode = $6, soft_alert_ratio = $7, updated_at = now()",
         tenant_id,
         period,
-        amount,
-        request_id,
-        attempt,
-        deployment_id,
-        lease_expires_at,
+        scope.value,
+        scope_id,
+        limit_usd,
+        mode.value,
+        ratio,
     )
-    if row is None:
-        return None
-    return (row["mode"], row["limit_usd"], row["spent"], row["reserved"], row["soft_alert_ratio"])
-
-
-async def _roll_over(conn: object, tenant_id: uuid.UUID, period: date) -> bool:
-    """Open the period from the latest earlier one (same limit and mode, nothing spent)."""
-    result: str = await conn.execute(  # type: ignore[attr-defined]
-        "INSERT INTO nexus.budget (tenant_id, period_start, limit_usd, mode, soft_alert_ratio) "
-        "SELECT tenant_id, $2, limit_usd, mode, soft_alert_ratio FROM nexus.budget "
-        "WHERE tenant_id = $1 AND period_start < $2 ORDER BY period_start DESC LIMIT 1 "
-        "ON CONFLICT (tenant_id, period_start) DO NOTHING",
-        tenant_id,
-        period,
-    )
-    if result == "INSERT 0 1":
-        return True
-    # A concurrent request may have opened it: it exists now either way if any earlier existed.
-    exists = await conn.fetchval(  # type: ignore[attr-defined]
-        "SELECT 1 FROM nexus.budget WHERE tenant_id = $1 AND period_start = $2", tenant_id, period
-    )
-    return exists is not None
 
 
 async def _settle(
@@ -369,19 +456,28 @@ async def _settle(
     settled_by: str,
 ) -> bool:
     actual = max(actual, Decimal(0))
-    result: str = await conn.execute(  # type: ignore[attr-defined]
+    # Exactly the scopes the reservation charged, locked in the reservation's order.
+    settled: int = await conn.fetchval(  # type: ignore[attr-defined]
         "WITH done AS ("
         " UPDATE nexus.budget_reservation SET state = 'settled', settled_amount = $4, "
         " settled_by = $5, settled_at = now() "
         " WHERE tenant_id = $1 AND request_id = $2 AND attempt = $3 AND state = 'reserved' "
-        " RETURNING period_start, amount) "
-        "UPDATE nexus.budget AS b SET reserved = b.reserved - done.amount, "
-        "spent = b.spent + $4, updated_at = now() FROM done "
-        "WHERE b.tenant_id = $1 AND b.period_start = done.period_start",
+        " RETURNING period_start, amount, charged_scopes, charged_ids), "
+        "charged AS (SELECT d.period_start, d.amount, c.scope, c.scope_id FROM done AS d, "
+        " unnest(d.charged_scopes, d.charged_ids) AS c(scope, scope_id)), "
+        "locked AS (SELECT b.scope, b.scope_id FROM nexus.budget AS b JOIN charged AS c "
+        " ON b.tenant_id = $1 AND b.period_start = c.period_start AND b.scope = c.scope "
+        " AND b.scope_id = c.scope_id ORDER BY b.scope, b.scope_id FOR UPDATE OF b), "
+        "moved AS (UPDATE nexus.budget AS b SET reserved = b.reserved - c.amount, "
+        " spent = b.spent + $4, updated_at = now() FROM charged AS c "
+        " WHERE (SELECT count(*) FROM locked) >= 0 AND b.tenant_id = $1 "
+        " AND b.period_start = c.period_start AND b.scope = c.scope "
+        " AND b.scope_id = c.scope_id RETURNING 1) "
+        "SELECT count(*) FROM done",
         tenant_id,
         request_id,
         attempt,
         actual,
         settled_by,
     )
-    return result == "UPDATE 1"
+    return settled == 1

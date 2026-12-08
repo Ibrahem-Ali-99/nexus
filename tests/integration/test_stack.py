@@ -104,6 +104,7 @@ async def live(owner: asyncpg.Connection, tenants: Tenants, tmp_path: Path) -> A
     settings = Settings(
         env="test",
         database_url=os.environ["NEXUS_DATABASE_URL"],
+        admin_database_url=os.environ["NEXUS_ADMIN_DATABASE_URL"],
         key_peppers=os.environ.get("NEXUS_KEY_PEPPERS", '{"1": "' + "cA==" * 11 + '"}'),
         admin_token=ADMIN_TOKEN,
         usage_spill_dir=tmp_path / "spill",

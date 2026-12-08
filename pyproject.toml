@@ -152,6 +152,12 @@ source_modules = ["nexus.resilience"]
 forbidden_modules = ["nexus.api", "nexus.pipeline", "nexus.providers", "nexus.routing", "nexus.policy", "nexus.store", "nexus.metering", "nexus.serve", "asyncpg", "httpx", "redis"]
 
 [[tool.importlinter.contracts]]
+name = "governance is a control-plane library below the API (ADR-023)"
+type = "forbidden"
+source_modules = ["nexus.governance"]
+forbidden_modules = ["nexus.api", "nexus.pipeline", "nexus.serve", "nexus.providers", "nexus.routing"]
+
+[[tool.importlinter.contracts]]
 name = "store, metering and telemetry are lower layers"
 type = "forbidden"
 source_modules = ["nexus.store", "nexus.metering", "nexus.telemetry"]

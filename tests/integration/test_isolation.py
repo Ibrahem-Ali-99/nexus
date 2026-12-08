@@ -91,19 +91,28 @@ async def test_tenant_sees_only_its_own_rows(
 
 
 async def test_with_check_blocks_cross_tenant_writes(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    owner: asyncpg.Connection,
+    database: Database,
+    admin_database: Database,
+    tenants: Tenants,
 ) -> None:
     key_b, _ = await _seed_rows(owner, tenants.b)
     issued = issue_key("test", PEPPERS)
+    # The serving role cannot write keys at all (least privilege, ADR-023) ...
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         async with database.tenant_transaction(tenants.a) as connection:
             await connection.execute(
                 "INSERT INTO nexus.api_key (id, tenant_id, prefix, hash, pepper_id) "
                 "VALUES ($1, $2, $3, $4, 1)",
                 uuid.uuid4(),
-                tenants.b,
+                tenants.a,
                 issued.prefix,
                 issued.hash,
+            )
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        async with database.tenant_transaction(tenants.a) as connection:
+            await connection.execute(
+                "UPDATE nexus.api_key SET revoked_at = now() WHERE id = $1", key_b
             )
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         async with database.tenant_transaction(tenants.a) as connection:
@@ -115,14 +124,25 @@ async def test_with_check_blocks_cross_tenant_writes(
                 tenants.b,
                 key_b,
             )
-    async with database.tenant_transaction(tenants.a) as connection:
+    # ... and the admin role is still bound by RLS to the tenant in context.
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        async with admin_database.tenant_transaction(tenants.a) as connection:
+            await connection.execute(
+                "INSERT INTO nexus.api_key (id, tenant_id, prefix, hash, pepper_id) "
+                "VALUES ($1, $2, $3, $4, 1)",
+                uuid.uuid4(),
+                tenants.b,
+                issued.prefix,
+                issued.hash,
+            )
+    async with admin_database.tenant_transaction(tenants.a) as connection:
         result = await connection.execute(
             "UPDATE nexus.api_key SET revoked_at = now() WHERE id = $1", key_b
         )
     assert result == "UPDATE 0"  # another tenant's key is invisible, so untouchable
     assert await owner.fetchval("SELECT revoked_at FROM nexus.api_key WHERE id = $1", key_b) is None
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # column-level grant: revoked_at only
-        async with database.tenant_transaction(tenants.b) as connection:
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # column grant: no tenant_id moves
+        async with admin_database.tenant_transaction(tenants.b) as connection:
             await connection.execute(
                 "UPDATE nexus.api_key SET tenant_id = $1 WHERE id = $2", tenants.a, key_b
             )
@@ -210,18 +230,21 @@ async def test_app_role_has_no_privileges_on_any_partition(owner: asyncpg.Connec
 
 
 async def test_revocation_is_one_way(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    owner: asyncpg.Connection, admin_database: Database, tenants: Tenants
 ) -> None:
     key_id, _ = await _seed_rows(owner, tenants.a)
-    async with database.tenant_transaction(tenants.a) as connection:
+    async with admin_database.tenant_transaction(tenants.a) as connection:
         await connection.execute(
             "UPDATE nexus.api_key SET revoked_at = now() WHERE id = $1", key_id
         )
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # WITH CHECK violation
-        async with database.tenant_transaction(tenants.a) as connection:
+    # Neither a policy (WITH CHECK) nor the guard trigger lets a revoked key come back.
+    with pytest.raises((asyncpg.InsufficientPrivilegeError, asyncpg.RaiseError)):
+        async with admin_database.tenant_transaction(tenants.a) as connection:
             await connection.execute(
                 "UPDATE nexus.api_key SET revoked_at = NULL WHERE id = $1", key_id
             )
+    with pytest.raises(asyncpg.RaiseError):  # not even the schema owner, short of the trigger
+        await owner.execute("UPDATE nexus.api_key SET revoked_at = NULL WHERE id = $1", key_id)
     assert await owner.fetchval(
         "SELECT revoked_at IS NOT NULL FROM nexus.api_key WHERE id = $1", key_id
     )
@@ -354,9 +377,10 @@ ROUTE = {"strategy": "static", "candidates": ["m/a"]}
 
 
 async def test_routes_are_tenant_isolated_and_versions_immutable(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    owner: asyncpg.Connection, database: Database, admin_database: Database, tenants: Tenants
 ) -> None:
-    store = RouteStore(database, ttl_seconds=0)
+    store = RouteStore(admin_database, ttl_seconds=0)  # route writes: control plane only
+    reader = RouteStore(database, ttl_seconds=0)
     await store.create(tenants.a, "r", ROUTE, visible_aliases=frozenset(), activate=True)
     second = await store.create(
         tenants.a,
@@ -367,19 +391,22 @@ async def test_routes_are_tenant_isolated_and_versions_immutable(
     )
     assert second.version == 2
     assert [v.active for v in await store.versions(tenants.a, "r")] == [True, False]
-    assert set(await store.active(tenants.a)) == {"r"}
-    assert await store.active(tenants.b) == {}
+    assert set(await reader.active(tenants.a)) == {"r"}
+    assert await reader.active(tenants.b) == {}
     with pytest.raises(RouteNotFoundError):
         await store.versions(tenants.b, "r")
     with pytest.raises(RouteNotFoundError):  # tenant B cannot activate tenant A's route
         await store.activate(tenants.b, "r", 2, visible_aliases=frozenset())
-    async with database.tenant_transaction(tenants.a) as connection:
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # versions are immutable
-            await connection.execute("UPDATE nexus.route SET definition = '{}' WHERE name = 'r'")
-    async with database.tenant_transaction(tenants.a) as connection:
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await connection.execute("DELETE FROM nexus.route WHERE name = 'r'")
-    async with database.tenant_transaction(tenants.b) as connection:
+    for role in (database, admin_database):
+        async with role.tenant_transaction(tenants.a) as connection:
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):  # versions are immutable
+                await connection.execute(
+                    "UPDATE nexus.route SET definition = '{}' WHERE name = 'r'"
+                )
+        async with role.tenant_transaction(tenants.a) as connection:
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await connection.execute("DELETE FROM nexus.route WHERE name = 'r'")
+    async with admin_database.tenant_transaction(tenants.b) as connection:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):  # WITH CHECK on insert
             await connection.execute(
                 "INSERT INTO nexus.route (tenant_id, name, version, definition) "
@@ -387,7 +414,7 @@ async def test_routes_are_tenant_isolated_and_versions_immutable(
                 tenants.a,
             )
         # Cross-tenant activation rows are refused by the policy too.
-    async with database.tenant_transaction(tenants.b) as connection:
+    async with admin_database.tenant_transaction(tenants.b) as connection:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await connection.execute(
                 "INSERT INTO nexus.route_active (tenant_id, name, version) VALUES ($1, 'r', 1)",
@@ -401,14 +428,14 @@ async def test_routes_are_tenant_isolated_and_versions_immutable(
             tenants.a,
         )
     await store.deactivate(tenants.a, "r")
-    assert await store.active(tenants.a) == {}
+    assert await reader.active(tenants.a) == {}
 
 
 async def test_route_create_maps_data_conflicts_not_to_unavailable(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    owner: asyncpg.Connection, admin_database: Database, tenants: Tenants
 ) -> None:
     """Integrity errors are the caller's problem (409/404), never a 503 'store unavailable'."""
-    store = RouteStore(database, ttl_seconds=0)
+    store = RouteStore(admin_database, ttl_seconds=0)
     with pytest.raises(RouteNotFoundError):  # unknown tenant: foreign-key violation
         await store.create(uuid.uuid4(), "r", ROUTE, visible_aliases=frozenset(), activate=False)
     # A concurrent writer's version collision surfaces as a conflict, not an outage.
@@ -432,11 +459,14 @@ async def test_route_name_must_not_shadow_an_alias(database: Database, tenants: 
 
 
 async def test_tenant_allow_list_is_set_only_for_the_context_tenant(
-    owner: asyncpg.Connection, database: Database, tenants: Tenants
+    owner: asyncpg.Connection, database: Database, admin_database: Database, tenants: Tenants
 ) -> None:
-    store = RouteStore(database, ttl_seconds=0)
+    store = RouteStore(admin_database, ttl_seconds=0)
     await store.set_tenant_allowed_models(tenants.a, ("m/a",))
-    async with database.tenant_transaction(tenants.b) as connection:
+    async with database.tenant_transaction(tenants.a) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # serving cannot change policy
+            await connection.execute("UPDATE nexus.tenant SET allowed_models = '{m/b}'")
+    async with admin_database.tenant_transaction(tenants.b) as connection:
         # Tenant B's context cannot see, so cannot change, tenant A's row.
         result = await connection.execute(
             "UPDATE nexus.tenant SET allowed_models = '{m/b}' WHERE id = $1", tenants.a
@@ -446,9 +476,9 @@ async def test_tenant_allow_list_is_set_only_for_the_context_tenant(
     record = await database.auth_lookup(prefix)
     assert record is not None
     assert record.tenant_allowed_models == ("m/a",)
-    async with database.tenant_transaction(tenants.a) as connection:
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # only allowed_models is writable
-            await connection.execute("UPDATE nexus.tenant SET classification_floor = 'public'")
+    async with admin_database.tenant_transaction(tenants.a) as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # name is not a granted column
+            await connection.execute("UPDATE nexus.tenant SET name = 'renamed'")
     assert (
         await owner.fetchval("SELECT allowed_models FROM nexus.tenant WHERE id = $1", tenants.b)
         == []
