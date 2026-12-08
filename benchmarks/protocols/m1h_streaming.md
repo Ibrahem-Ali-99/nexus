@@ -173,3 +173,34 @@ NF-3 (non-streaming) pass in both arms. NF-3 (500 concurrent streams): baseline 
 so the baseline failure and the candidate pass are reported but not attributed to the change.
 The baseline's c=1 large-stream p50 (10.24 ms) is lower than M1's 14.8 ms for a 256-token
 stream; the runs differ in harness and alias set-up, so only within-pair deltas are compared.
+
+## Follow-up: mock stall investigation (2026-12-08, time-boxed, after the result)
+
+A minimal reproduction, now kept as [`scripts/repro_mock_stall.py`](../../scripts/repro_mock_stall.py),
+sends 10 rounds of 8 concurrent short streaming requests to the mock with a 5 s idle gap and
+counts requests with no response within 8 s. Each line is one run of 80 requests, on the same
+host; the investigation did not re-run any benchmark.
+
+| Mock configuration | Stalled / 80 |
+|---|---|
+| 4 workers (control), three runs | 2, 7, 8 (the last from the earlier repro) |
+| 4 workers, client keep-alive disabled (a new connection per request) | 11 |
+| 4 workers, `--http h11` | 10 |
+| 4 workers, `--loop asyncio`, three runs | 0, 0, 6 |
+| 4 workers, no idle gap | 0 |
+| 1 worker | 0 (and 0 in the earlier repro) |
+
+Conclusions: the stall does **not** depend on connection reuse (it persists, if anything
+higher, with a fresh connection per request), on the HTTP parser, or on the event loop
+(`--loop asyncio` selects the same `SelectorEventLoop` as the default on Windows without
+uvloop; its two zero runs are within the run-to-run spread). It requires multiple uvicorn
+worker processes sharing the listening socket **and** an idle period before a burst; it did not
+occur in continuous load or with one worker. This localises it to how idle worker processes
+on Windows are woken for connections on the shared socket, outside NEXUS code. The exact
+kernel/uvicorn mechanism was not established within the time box (**unresolved limitation**).
+
+Recommendation for future protocols (not applied retroactively; the committed runs and their
+thresholds are unchanged): run the mock with one worker per process and, if more capacity is
+needed, several single-worker mocks behind distinct deployments, or run benchmarks on Linux
+where the shared-socket accept path differs; until then, 500-stream completion counts measured
+with the 4-worker Windows mock remain confounded.
