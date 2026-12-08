@@ -458,8 +458,8 @@ def _evidence(name: str, data: dict[str, object]) -> None:
         check=False,
     ).stdout.strip()
     dirty = bool(
-        subprocess.run(
-            ["git", "status", "--porcelain"],  # noqa: S607
+        subprocess.run(  # noqa: S603 (fixed git command; the path is the operator-set evidence dir)
+            ["git", "status", "--porcelain", "--", ".", f":(exclude){target}"],  # noqa: S607
             capture_output=True,
             text=True,
             check=False,
