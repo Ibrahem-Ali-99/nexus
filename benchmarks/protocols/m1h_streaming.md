@@ -62,4 +62,13 @@ that they were seen is disclosed here.
 
 ## Deviations
 
-None yet.
+### Deviation 1 (2026-12-08, before any comparison was computed)
+
+The first baseline run (`m1h-streaming-20261208T101234Z-52af672e`, started at 10:12 UTC from
+commit 52af672) was **aborted during its c=16 phase and discarded unanalysed**. While it ran,
+the author executed short unit-test and lint runs (about 40 s of CPU in total) in a separate
+worktree on the same host. That load could have inflated the baseline arm and biased the
+comparison in the candidate's favour. No candidate run had started, and no number from the
+aborted run was read or compared. The pair (baseline then candidate) is re-run back to back
+with no other workload started by the author during either arm; the analysis and thresholds
+are unchanged. The partial directory is not committed because it is incomplete.
