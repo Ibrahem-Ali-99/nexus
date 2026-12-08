@@ -7,14 +7,14 @@ connections are released at once rather than at garbage collection.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anyio
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
-from nexus.pipeline.chat import Batch, Data, Heartbeat, StreamEvent
+from nexus.pipeline.chat import Batch, Data, Heartbeat, RelayEvents, StreamEvent
 
 HEARTBEAT = b": keep-alive\n\n"
 DONE = b"data: [DONE]\n\n"
@@ -68,7 +68,7 @@ async def until_disconnect[T](receive: Receive, work: Callable[[], Awaitable[T]]
 class SseResponse(Response):
     media_type = "text/event-stream"
 
-    def __init__(self, events: AsyncGenerator[StreamEvent, None], headers: dict[str, str]) -> None:
+    def __init__(self, events: RelayEvents, headers: dict[str, str]) -> None:
         super().__init__(
             content=None,
             headers=headers | {"cache-control": "no-cache", "x-accel-buffering": "no"},
@@ -79,9 +79,15 @@ class SseResponse(Response):
         self._events = events
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        await send(
-            {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
-        )
+        try:
+            await send(
+                {"type": "http.response.start", "status": self.status_code,
+                 "headers": self.raw_headers}
+            )  # fmt: skip
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await self._events.aclose()  # never started: settles and releases
+            raise
         async with anyio.create_task_group() as group:
 
             async def watch() -> None:

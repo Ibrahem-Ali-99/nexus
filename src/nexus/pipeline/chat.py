@@ -167,7 +167,40 @@ class CompletionResult:
 @dataclass(frozen=True)
 class StreamResult:
     headers: dict[str, str]
-    events: AsyncGenerator[StreamEvent, None]
+    events: RelayEvents
+
+
+class RelayEvents:
+    """The relay as an async iterator whose ``aclose()`` settles the request even when
+    iteration never began. ``aclose()`` on an unstarted async generator skips its ``finally``,
+    which would leave the reservation, the concurrency slot and the upstream connection held
+    until their leases expire (for example when the client is gone before the response
+    starts)."""
+
+    def __init__(
+        self,
+        relay: AsyncGenerator[StreamEvent, None],
+        abandon: Callable[[], Awaitable[None]],
+    ) -> None:
+        self._relay = relay
+        self._abandon = abandon
+        self._started = False
+        self._closed = False
+
+    def __aiter__(self) -> RelayEvents:
+        return self
+
+    async def __anext__(self) -> StreamEvent:
+        self._started = True
+        return await self._relay.__anext__()
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        await self._relay.aclose()
+        if not self._started:
+            await self._abandon()
 
 
 @dataclass
@@ -756,8 +789,23 @@ class ChatPipeline:
             self._finish(prepared, outcome)
             raise
         outcome.upstream_seconds = time.perf_counter() - began
+
+        async def abandon() -> None:  # the relay never started: close and settle here
+            with anyio.CancelScope(shield=True):
+                await upstream.aclose()
+            outcome.status, outcome.http_status, outcome.error_code = (
+                "cancelled",
+                499,
+                "client_disconnected",
+            )
+            outcome.usage = Usage(
+                estimate_text_tokens(prepared.input_characters), 0, estimated=True
+            )
+            self._finish(prepared, outcome)
+
         return StreamResult(
-            headers=_headers(prepared), events=self._relay(prepared, upstream, outcome)
+            headers=_headers(prepared),
+            events=RelayEvents(self._relay(prepared, upstream, outcome), abandon),
         )
 
     async def _relay(  # noqa: PLR0912, PLR0915 (one linear relay loop reads best in one place)

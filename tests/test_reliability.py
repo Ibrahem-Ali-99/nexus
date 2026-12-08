@@ -806,3 +806,72 @@ async def test_budget_refusals_do_not_use_up_the_attempt_cap() -> None:
     h.routes.put("r", {"strategy": "static", "candidates": list("abcd")})
     assert (await h.complete("r")).headers["x-nexus-model"] == "d"
     await h.pipeline.aclose()
+
+
+async def test_a_stream_that_never_starts_is_settled_released_and_closed() -> None:
+    """M4 verification: ``aclose()`` on an unstarted async generator skips its ``finally``, so a
+    response dropped before its first event used to hold the reservation, the concurrency slot
+    and the upstream connection until their leases expired."""
+    ledger = MemoryLedger(limit=Decimal(1))
+    limiter = RateLimiter(None, replicas=1, lease_seconds=60)
+    principal = dataclasses.replace(_harness([]).principal, tenant_limits=Limits(max_concurrency=1))
+    h = _harness([_deployment("a")], ledger=ledger, limiter=limiter, principal=principal)
+    opened: list[FakeStream] = []
+    original = h.adapter.open_stream
+
+    async def track(permit: EgressPermit, body: dict[str, Any]) -> FakeStream:
+        stream = await original(permit, body)
+        opened.append(stream)
+        return stream
+
+    h.adapter.open_stream = track  # type: ignore[method-assign]
+    result = await h.pipeline.open_stream(await h.prepare("a", stream=True))
+    await result.events.aclose()  # never iterated
+    await result.events.aclose()  # idempotent
+    await h.pipeline.aclose()
+    assert opened[0].closed
+    assert ledger.open == {}
+    assert ledger.settlements == [(1, ledger.amounts[0])]  # charged its worst case (estimated)
+    assert h.sink.records[-1].status == "cancelled"
+    await h.complete("a")  # the concurrency slot came back
+    await h.pipeline.aclose()
+
+
+async def test_sse_response_closes_its_events_when_the_response_cannot_start() -> None:
+    from nexus.api.sse import SseResponse  # noqa: PLC0415
+
+    class Events:
+        closed = False
+
+        def __aiter__(self) -> Events:
+            return self
+
+        async def __anext__(self) -> object:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            Events.closed = True
+
+    async def send(message: object) -> None:
+        raise OSError("client gone")
+
+    async def receive() -> dict[str, str]:
+        return {"type": "http.disconnect"}
+
+    response = SseResponse(Events(), {})  # type: ignore[arg-type]
+    with pytest.raises(OSError, match="client gone"):
+        await response({"type": "http"}, receive, send)
+    assert Events.closed
+
+
+async def test_an_unpriced_deployment_fails_closed_under_a_budget() -> None:
+    """Security review M1: no price means no worst case, so nothing is reserved or sent."""
+    ledger = MemoryLedger(limit=Decimal(1))
+    h = _harness([_deployment("a", price=None)], ledger=ledger)
+    with pytest.raises(GatewayError) as raised:
+        await h.complete("a")
+    # The routing filter already excludes it; the pipeline's own 503 guard is the second layer.
+    assert raised.value.code == "no_eligible_model"
+    assert not h.adapter.calls
+    assert ledger.amounts == []
+    await h.pipeline.aclose()

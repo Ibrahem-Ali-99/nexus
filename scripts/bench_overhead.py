@@ -54,6 +54,11 @@ SEEDED_ALIAS = "mock/echo"  # the gateway arm copies this deployment (Deviation 
 LOCK_KEY = 73_020_261_208  # pg advisory lock: one benchmark run at a time on this database
 STAGE_TIMEOUT_S = 3600.0  # no stage of the full suite comes close; a hang aborts the run
 MOCK_WORKERS = 4
+M4_MOCK_WORKERS = 1  # m4_overhead.md §4: one worker avoids the multi-worker stall
+SEEDED_TENANT = "00000000-0000-4000-8000-000000000001"
+GOVERNED_BUDGET_USD = "1000000"
+GOVERNED_LIMITS = {"requests_per_minute": 10_000_000, "tokens_per_minute": 2_000_000_000,
+                   "max_concurrency": 100_000}  # fmt: skip
 LOAD_PROCESSES = 4  # throughput load: 4 processes x 16 = 64 concurrent requests
 PROFILES = {"small": (200, 16), "medium": (8_000, 128), "large": (64_000, 256)}
 
@@ -456,7 +461,8 @@ def summarise(samples: list[Sample]) -> list[dict[str, Any]]:
             if (s.concurrency, s.profile, s.stream) == (concurrency, profile, stream)
         ]
         row: dict[str, Any] = {"concurrency": concurrency, "profile": profile, "stream": stream}
-        for arm in ("direct", "gateway"):
+        arms = [a for a in ("direct", "gateway", "governed") if any(s.arm == a for s in group)]
+        for arm in arms:
             arm_samples = [s for s in group if s.arm == arm]
             values = np.array([s.latency_ms for s in arm_samples if s.ok])
             row[f"{arm}_n"] = len(arm_samples)
@@ -472,6 +478,12 @@ def summarise(samples: list[Sample]) -> list[dict[str, Any]]:
             d_ttfb = np.array([s.ttfb_ms for s in group if s.arm == "direct" and s.ok])
             row["ttfb_overhead_p50"] = _percentile_diff(g_ttfb, d_ttfb, 50, rng)
             row["ttfb_overhead_p99"] = _percentile_diff(g_ttfb, d_ttfb, 99, rng)
+        if "governed" in arms:  # m4_overhead.md: governed - direct, and governed - gateway
+            governed = np.array([s.latency_ms for s in group if s.arm == "governed" and s.ok])
+            row["governed_overhead_p50"] = _percentile_diff(governed, direct, 50, rng)
+            row["governed_overhead_p99"] = _percentile_diff(governed, direct, 99, rng)
+            row["governance_cost_p50"] = _percentile_diff(governed, gateway, 50, rng)
+            row["governance_cost_p99"] = _percentile_diff(governed, gateway, 99, rng)
         rows.append(row)
     return rows
 
@@ -603,6 +615,63 @@ async def _delete_run_deployments(connection: asyncpg.Connection, pattern: str) 
         await _delete_rows(connection, pattern)
 
 
+@contextlib.asynccontextmanager
+async def _skip() -> Any:  # noqa: ANN401
+    yield
+
+
+GOVERNED_PREFIX = "bench-run-"  # tenant names with this prefix are owned by the harness
+
+
+async def _delete_tenant(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> None:
+    """Remove a harness-owned tenant and every row that references it (owner connection)."""
+    for table in ("budget_reservation", "budget", "rate_limit", "routing_decision",
+                  "request_log", "api_key", "route_active", "route", "project"):  # fmt: skip
+        await connection.execute(f"DELETE FROM nexus.{table} WHERE tenant_id = $1", tenant_id)  # noqa: S608 (fixed table names)
+    await connection.execute("DELETE FROM nexus.tenant WHERE id = $1", tenant_id)
+
+
+async def _create_governed_tenant(connection: asyncpg.Connection, run_id: str) -> uuid.UUID:
+    """m4_overhead.md §2: check the seeded tenant is ungoverned, then create the run's tenant.
+    Tenants left by crashed runs are removed first (under the run lock)."""
+    seeded = uuid.UUID(SEEDED_TENANT)
+    governed = await connection.fetchval(
+        "SELECT (SELECT count(*) FROM nexus.budget WHERE tenant_id = $1)"
+        " + (SELECT count(*) FROM nexus.rate_limit WHERE tenant_id = $1)",
+        seeded,
+    )
+    if governed:
+        msg = "the seeded tenant has budget or limit rows; the gateway arm would not be ungoverned"
+        raise HarnessError(msg)
+    async with connection.transaction():
+        for row in await connection.fetch(
+            "SELECT id FROM nexus.tenant WHERE name LIKE $1", GOVERNED_PREFIX + "%"
+        ):
+            await _delete_tenant(connection, row["id"])
+        tenant_id = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO nexus.tenant (id, name) VALUES ($1, $2)", tenant_id,
+            GOVERNED_PREFIX + run_id,
+        )  # fmt: skip
+    return tenant_id
+
+
+async def _govern(client: httpx.AsyncClient, admin: str, token: str, tenant_id: uuid.UUID) -> str:
+    """Key, hard budget and tenant + key limits for the governed arm, via the admin API."""
+    headers = {"authorization": f"Bearer {token}"}
+    base = f"{admin}/admin/v1/tenants/{tenant_id}"
+    created = await client.post(f"{base}/keys", headers=headers, json={})
+    created.raise_for_status()
+    key_id = created.json()["id"]
+    for path, body in (
+        ("budget", {"limit_usd": GOVERNED_BUDGET_USD, "mode": "hard"}),
+        ("limits", GOVERNED_LIMITS),
+        (f"keys/{key_id}/limits", GOVERNED_LIMITS),
+    ):
+        (await client.put(f"{base}/{path}", headers=headers, json=body)).raise_for_status()
+    return str(created.json()["key"])
+
+
 async def _delete_rows(connection: asyncpg.Connection, pattern: str) -> None:
     await connection.execute(
         "DELETE FROM nexus.price WHERE deployment_id IN (SELECT id FROM nexus.model_deployment "
@@ -642,7 +711,7 @@ async def run(args: argparse.Namespace) -> Path:
     kind = (
         "smoke"
         if args.smoke or dirty
-        else ("m1h-streaming" if args.suite == "streaming" else "m1-overhead")
+        else {"streaming": "m1h-streaming", "m4": "m4-overhead"}.get(args.suite, "m1-overhead")
     )
     # Smoke and dirty-tree runs go to the git-ignored scratch area, never to results/.
     parent = "scratch" if kind == "smoke" else "results"
@@ -679,7 +748,7 @@ async def _stage(progress: Progress, name: str, health: Any) -> Any:  # noqa: AN
     progress.event(name, "done")
 
 
-async def _run(  # noqa: PLR0915 (one linear protocol script)
+async def _run(  # noqa: PLR0912, PLR0915 (one linear protocol script)
     args: argparse.Namespace,
     *,
     out: Path,
@@ -728,13 +797,21 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
                    mock_port=mock_port, run_id=run_id)  # fmt: skip
     # Closes its connection itself if it fails; from here on, the finally below releases the
     # lock and deletes this run's rows on every exit path.
+    m4 = args.suite == "m4"
+    mock_workers = M4_MOCK_WORKERS if m4 else MOCK_WORKERS
+    if m4 and not os.environ.get("NEXUS_REDIS_URL"):
+        msg = "--suite m4 needs NEXUS_REDIS_URL (Compose Valkey); see m4_overhead.md"
+        raise HarnessError(msg)
     lock, aliases = await _lock_and_create_deployments(owner_url, run_id, mock_port)
+    governed_tenant: uuid.UUID | None = None
     try:
+        if m4:
+            governed_tenant = await _create_governed_tenant(lock, run_id)
         with Supervisor(cwd=ROOT) as supervisor:
             mock = supervisor.start(
                 "mock",
                 ["-m", "uvicorn", "nexus.providers.mock:create_app", "--factory", "--host",
-                 "127.0.0.1", "--port", str(mock_port), "--workers", str(MOCK_WORKERS),
+                 "127.0.0.1", "--port", str(mock_port), "--workers", str(mock_workers),
                  "--log-level", "warning", "--no-access-log"],
                 env,
                 out / "mock.log",
@@ -771,11 +848,16 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
                 )
                 response.raise_for_status()
                 key = response.json()["key"]
+                if governed_tenant is not None:
+                    governed_key = await _govern(client, admin, admin_token, governed_tenant)
             arms = [
                 Arm("direct", mock_url, {}, "mock-echo"),
                 Arm("gateway", f"{gw}/v1/chat/completions", {"authorization": f"Bearer {key}"},
                     aliases["echo"]),
             ]  # fmt: skip
+            if m4:
+                governed_headers = {"authorization": f"Bearer {governed_key}"}
+                arms.append(Arm("governed", arms[1].url, governed_headers, aliases["echo"]))
             blocks, size, warmup = (2, 20, 10) if args.smoke else (10, 200, 200)
             # m1h_streaming.md: every streaming cell, plus the NF-1 cell as a regression guard.
             c1_cells = (
@@ -784,13 +866,16 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
                 else None
             )
             c16_cells = {(p, True) for p in PROFILES} if args.suite == "streaming" else None
+            if m4:
+                c1_cells = c16_cells = {("small", False), ("small", True), ("medium", False)}
             async with _stage(progress, "latency_c1", health):
                 samples = await latency_runs(arms, 1, blocks, size, warmup, cells=c1_cells)
             async with _stage(progress, "latency_c16", health):
                 samples += await latency_runs(arms, 16, blocks, size, warmup, cells=c16_cells)
             duration, warm = (3.0, 1.0) if args.smoke else (30.0, 5.0)
-            tput = []
-            for arm in arms:
+            tput: list[dict[str, Any]] = []
+            streams: dict[str, Any] = {}
+            for arm in arms if not m4 else []:  # m4_overhead.md §3: latency only
                 async with _stage(progress, f"throughput_{arm.name}", health):
                     tput.append(
                         await asyncio.to_thread(
@@ -803,11 +888,12 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
                             mask=other_mask,
                         )
                     )
-            async with _stage(progress, "concurrent_streams", health):
+            async with _stage(progress, "concurrent_streams", health) if not m4 else _skip():
                 stream_arm = Arm("gateway", arms[1].url, arms[1].headers, aliases["stream"])
-                streams = await concurrent_streams(
-                    stream_arm, streams=50 if args.smoke else 500, tokens=100
-                )
+                if not m4:
+                    streams = await concurrent_streams(
+                        stream_arm, streams=50 if args.smoke else 500, tokens=100
+                    )
             async with httpx.AsyncClient() as client:
                 metrics = (await client.get(f"{admin}/metrics")).text
             peak_rss = max((_peak_rss(pid) or 0) for pid in descendants(gateway.process.pid))
@@ -815,6 +901,9 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
         progress.event("cleanup", "done", children_stopped=True)
     finally:
         try:
+            if governed_tenant is not None:
+                async with lock.transaction():
+                    await _delete_tenant(lock, governed_tenant)
             await _delete_run_deployments(lock, f"bench/run-{run_id}/%")
         except Exception as error:
             progress.event("cleanup", "warning", deployments_not_removed=type(error).__name__)
@@ -830,11 +919,10 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
         for failure in FAILURES:
             handle.write(json.dumps(failure, sort_keys=True) + "\n")
     summary: dict[str, Any] = {
-        "protocol": (
-            "benchmarks/protocols/m1h_streaming.md"
-            if args.suite == "streaming"
-            else "benchmarks/protocols/m1_overhead.md"
-        ),
+        "protocol": {
+            "streaming": "benchmarks/protocols/m1h_streaming.md",
+            "m4": "benchmarks/protocols/m4_overhead.md",
+        }.get(args.suite, "benchmarks/protocols/m1_overhead.md"),
         "suite": args.suite,
         "failures_by_type": dict(
             sorted(Counter(f"{f.get('test')}:{f['error']}" for f in FAILURES).items())
@@ -847,11 +935,21 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
     small = next(
         r for r in latency if (r["concurrency"], r["profile"], r["stream"]) == (1, "small", False)
     )
-    summary["verdicts"] = {
-        "NF-1": small["overhead_p50"]["point_ms"] <= 5 and small["overhead_p99"]["point_ms"] <= 20,
-        "NF-3_non_streaming": tput[1]["rps"] >= 300 and tput[1]["errors"] == 0,
-        "NF-3_streams": streams["completed_ok"] == streams["streams"] and streams["streams"] >= 500,
-    }
+    if m4:
+        summary["verdicts"] = {
+            "NF-1_governed": small["governed_overhead_p50"]["point_ms"] <= 5
+            and small["governed_overhead_p99"]["point_ms"] <= 20,
+            "NF-1_gateway": small["overhead_p50"]["point_ms"] <= 5
+            and small["overhead_p99"]["point_ms"] <= 20,
+        }
+    else:
+        summary["verdicts"] = {
+            "NF-1": small["overhead_p50"]["point_ms"] <= 5
+            and small["overhead_p99"]["point_ms"] <= 20,
+            "NF-3_non_streaming": tput[1]["rps"] >= 300 and tput[1]["errors"] == 0,
+            "NF-3_streams": streams["completed_ok"] == streams["streams"]
+            and streams["streams"] >= 500,
+        }
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     environment = {
         "git_sha": sha,
@@ -873,7 +971,7 @@ async def _run(  # noqa: PLR0915 (one linear protocol script)
             "applied": pinned,
         },
         "gateway": "1 uvicorn worker, asyncio loop (no uvloop on Windows), default settings",
-        "mock": f"uvicorn with {MOCK_WORKERS} workers (both arms)",
+        "mock": f"uvicorn with {mock_workers} workers (all arms)",
         "seed": SEED,
         "bootstrap": BOOTSTRAP,
         "gateway_source": gateway_source,
@@ -888,8 +986,9 @@ def main() -> None:
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--throughput-worker", help=argparse.SUPPRESS)
     parser.add_argument(
-        "--suite", choices=("full", "streaming"), default="full",
-        help="full = m1_overhead.md; streaming = m1h_streaming.md before/after suite",
+        "--suite", choices=("full", "streaming", "m4"), default="full",
+        help="full = m1_overhead.md; streaming = m1h_streaming.md before/after suite; "
+        "m4 = m4_overhead.md (governance cost)",
     )  # fmt: skip
     parser.add_argument(
         "--gateway-src", help="serve the gateway from this src directory (baseline checkout)"
