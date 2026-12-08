@@ -951,3 +951,83 @@ async def test_usage_beyond_the_reserved_worst_case_is_settled_in_full_and_count
     ((_attempt, settled),) = ledger.settlements
     assert settled > ledger.amounts[0]
     assert h.metrics.budget.labels("overrun")._value.get() == 1
+
+
+# --- Verification follow-ups (M4 report #2 and #10) ----------------------------------------
+class _StallingStream(FakeStream):
+    """Sends one token, then goes silent (a model that stalls mid-stream)."""
+
+    async def _chunks(self) -> AsyncIterator[StreamChunk]:
+        payload = {"choices": [{"delta": {"content": "t0"}}]}
+        yield StreamChunk(json.dumps(payload).encode(), None, False, True)
+        await asyncio.sleep(60)
+
+
+async def test_a_stream_stalled_mid_response_ends_at_the_total_deadline() -> None:
+    """RL-4: the total timeout bounds a stream after its first byte too; heartbeats keep the
+    connection alive meanwhile, and the attempt is settled and released."""
+    ledger = MemoryLedger(limit=Decimal(1))
+    h = _harness([_deployment("a")], ledger=ledger, ttft_timeout=10)
+    h.pipeline._total_timeout = 0.4
+
+    async def stalling(permit: object, body: dict[str, Any]) -> FakeStream:
+        return _StallingStream(None)
+
+    h.adapter.open_stream = stalling  # type: ignore[method-assign]
+    began = time.perf_counter()
+    events = await h.stream("a")
+    elapsed = time.perf_counter() - began
+    assert elapsed < 2.0  # bounded by the deadline, not by the 60 s stall
+    assert any(isinstance(e, Heartbeat) for e in events)  # kept alive while silent
+    await h.pipeline.aclose()
+    assert ledger.open == {}
+    assert h.sink.records[-1].status != "ok"
+
+
+def _crc16(data: bytes) -> int:
+    """CRC16/XMODEM, the Redis Cluster key-slot hash."""
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+            crc &= 0xFFFF
+    return crc
+
+
+def _slot(key: str) -> int:
+    start = key.find("{")
+    if start != -1:
+        end = key.find("}", start + 1)
+        if end > start + 1:
+            key = key[start + 1 : end]
+    return _crc16(key.encode()) % 16384
+
+
+class _RecordingRedis:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    async def eval(self, script: str, numkeys: int, *args: object) -> object:
+        self.calls.append([str(a) for a in args[:numkeys]])
+        return [1, -1, 0, 0]
+
+
+async def test_every_limiter_script_call_stays_within_one_cluster_slot() -> None:
+    """M4 report #10: a script touching keys in several slots fails on a Valkey cluster
+    (CROSSSLOT); tenant and key scopes share the tenant's hash tag, deployment scopes their own."""
+    assert _slot("123456789") == 0x31C3 % 16384  # CRC16/XMODEM check value
+    redis = _RecordingRedis()
+    limiter = RateLimiter(redis, replicas=1, lease_seconds=60)  # type: ignore[arg-type]
+    limits = Limits(requests_per_minute=10, tokens_per_minute=1000, max_concurrency=2)
+    for _ in range(20):
+        tenant, key = uuid.uuid4(), uuid.uuid4()
+        await limiter.admit(
+            [Scope("tenant", str(tenant), limits), Scope("key", f"{tenant}:{key}", limits)],
+            tokens=5,
+        )
+        await limiter.admit([Scope("deployment", str(uuid.uuid4()), limits)], tokens=5)
+    assert len(redis.calls) == 40
+    for keys in redis.calls:
+        assert len(keys) in {3, 6}
+        assert len({_slot(k) for k in keys}) == 1, keys

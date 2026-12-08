@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     usage_retention_months: int = Field(default=13, ge=1)
     reservation_retention_days: int = Field(default=90, ge=35)
     # How long a rotated key keeps working so clients can switch (ADR-023); 0 = immediately.
+    # Poll interval of the Postgres invalidation backstop (migration 0007): the longest a
+    # replica serves cached policy after a change whose pub/sub event was lost.
+    control_epoch_poll_seconds: float = Field(default=2.0, gt=0, le=60)
     tenant_purge_grace_days: int = Field(default=30, ge=1, le=3650)
     audit_retention_days: int = Field(default=400, ge=365)
     key_rotation_grace_seconds: int = Field(default=3600, ge=0, le=7 * 86400)

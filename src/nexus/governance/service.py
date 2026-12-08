@@ -213,6 +213,12 @@ class Governance:
                         raise ConflictError("tenant is deleted")
                 current = Change(conn, target_id=target_id)
                 yield current
+                if current.events:
+                    # The Postgres backstop for invalidation (migration 0007): replicas that
+                    # miss the pub/sub event see the epoch move within one poll interval.
+                    await conn.execute(
+                        "UPDATE nexus.control_epoch SET epoch = epoch + 1, changed_at = now()"
+                    )
                 await audit.append(
                     conn, actor, action=action, tenant_id=tenant_id, outcome="ok",
                     target_type=target_type, target_id=current.target_id,

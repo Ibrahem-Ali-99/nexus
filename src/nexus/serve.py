@@ -160,6 +160,8 @@ async def build_runtime(settings: Settings) -> Runtime:
         apply=caches.apply,
         reset=caches.reset,
         on_state=lambda up: metrics.invalidation_connected.set(1 if up else 0),
+        epoch=lambda: _control_epoch(database),
+        epoch_seconds=settings.control_epoch_poll_seconds,
     )
 
     def fresh() -> bool:
@@ -335,6 +337,11 @@ class _Caches:
         registry.invalidate()
         routes.invalidate()
         budget.invalidate()
+
+
+async def _control_epoch(database: Database) -> int:
+    async with database.no_tenant_transaction() as conn:
+        return int(await conn.fetchval("SELECT epoch FROM nexus.control_epoch"))
 
 
 async def _aliases(registry: Registry, tenant_id: uuid.UUID) -> frozenset[str]:

@@ -742,3 +742,72 @@ async def test_the_serving_role_cannot_write_the_audit_trail_and_summaries_are_p
     summary = (await admin.call("GET", f"/admin/v1/tenants/{tenants.a}")).json()["governance"]
     assert summary["active_credentials"] == 0
     assert summary["projects"] == 1
+
+
+# M6 follow-up: a failed publish must not leave other replicas authorising a revoked key -------
+async def test_a_lost_invalidation_is_caught_by_the_control_epoch_within_one_poll(
+    database: Database, admin_database: Database, valkey: redis_asyncio.Redis, tenants: Tenants
+) -> None:
+    """The admin replica cannot publish (its Valkey is unreachable) while replica 2 stays
+    subscribed and so trusts its cache. The revocation still reaches replica 2 through the
+    Postgres control epoch, within one poll interval rather than the 60 s cache TTL."""
+    replica_auth = Authenticator(database.auth_lookup, PEPPERS, env="test", ttl_seconds=60)
+
+    async def epoch() -> int:
+        async with database.no_tenant_transaction() as conn:
+            return int(await conn.fetchval("SELECT epoch FROM nexus.control_epoch"))
+
+    remote = InvalidationBus(
+        valkey,  # type: ignore[arg-type]
+        replicas=2,
+        apply=lambda e: None,  # this replica never hears the event
+        reset=replica_auth.invalidate_all,
+        epoch=epoch,
+        epoch_seconds=0.1,
+    )
+    replica_auth._fresh = lambda: remote.fresh
+    dead = redis_asyncio.from_url(
+        "redis://127.0.0.1:1", socket_timeout=0.1, socket_connect_timeout=0.1
+    )
+    publisher = InvalidationBus(
+        cast_redis(dead), replicas=2, apply=lambda e: None, reset=lambda: None
+    )
+    services = _services(database, admin_database, publisher)
+    remote.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_admin_app(services)), base_url="http://a"
+        ) as client:
+            admin = Admin(client, services.governance)  # type: ignore[arg-type]
+            await _wait(lambda: _true(remote.fresh))
+            key = (await admin.call("POST", f"/admin/v1/tenants/{tenants.a}/keys", json={})).json()
+            bearer = f"Bearer {key['key']}"
+            await asyncio.sleep(0.3)  # let the poller see the key-creation epoch first
+            await replica_auth.authenticate(bearer)  # cached; replica trusts its cache
+            r = await admin.call("POST", f"/admin/v1/tenants/{tenants.a}/keys/{key['id']}/revoke")
+            assert r.status_code == 204
+            assert remote.fresh  # subscription is fine: pub/sub alone would not help
+
+            async def refused() -> bool:
+                try:
+                    await replica_auth.authenticate(bearer)
+                except AuthenticationError:
+                    return True
+                return False
+
+            started = asyncio.get_running_loop().time()
+            await _wait(refused, seconds=2.0)
+            assert asyncio.get_running_loop().time() - started < 1.0
+    finally:
+        await remote.stop()
+        await dead.aclose()
+
+
+async def test_the_control_epoch_only_moves_forward_and_only_the_admin_role_moves_it(
+    database: Database, owner: asyncpg.Connection
+) -> None:
+    async with database.no_tenant_transaction() as connection:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await connection.execute("UPDATE nexus.control_epoch SET epoch = epoch + 1")
+    with pytest.raises(asyncpg.RaiseError):
+        await owner.execute("UPDATE nexus.control_epoch SET epoch = 0")

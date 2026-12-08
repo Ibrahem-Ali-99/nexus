@@ -17,7 +17,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
@@ -79,6 +79,8 @@ class InvalidationBus:
         retry_seconds: float = 1.0,
         ping_seconds: float = 5.0,
         on_state: Callable[[bool], None] | None = None,
+        epoch: Callable[[], Awaitable[int]] | None = None,
+        epoch_seconds: float = 2.0,
     ) -> None:
         self._redis = redis
         self._standalone = redis is None and replicas <= 1
@@ -91,6 +93,12 @@ class InvalidationBus:
         self._on_state = on_state
         self._connected = False
         self._task: asyncio.Task[None] | None = None
+        # Postgres backstop (migration 0007): a change whose event was never published still
+        # moves the control epoch; polling it bounds staleness to ``epoch_seconds``.
+        self._epoch = epoch
+        self._epoch_seconds = epoch_seconds
+        self._poller: asyncio.Task[None] | None = None
+        self._seen_epoch: int | None = None
 
     @property
     def fresh(self) -> bool:
@@ -123,14 +131,46 @@ class InvalidationBus:
     def start(self) -> None:
         if self._redis is not None and self._task is None:
             self._task = asyncio.create_task(self._run(), name="nexus-invalidation")
+        if self._epoch is not None and self._poller is None:
+            self._poller = asyncio.create_task(self._poll(), name="nexus-control-epoch")
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
+        for task in (self._task, self._poller):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        self._task = self._poller = None
         self._set(False)
+
+    async def check_epoch(self) -> bool:
+        """Read the control epoch once; clear every cache if it moved. Returns whether it
+        moved. A read failure is raised to the caller (the poller logs and retries)."""
+        if self._epoch is None:
+            return False
+        current = await self._epoch()
+        moved = self._seen_epoch is not None and current != self._seen_epoch
+        self._seen_epoch = current
+        if moved:
+            self._reset()
+        return moved
+
+    async def _poll(self) -> None:
+        failing = False
+        while True:
+            try:
+                await self.check_epoch()
+                failing = False
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # Postgres unreachable: requests fail anyway
+                if not failing:
+                    log.warning(
+                        "control epoch unreadable; relying on pub/sub and cache TTLs",
+                        extra={"nexus": {"error": type(error).__name__}},
+                    )
+                failing = True
+            await asyncio.sleep(self._epoch_seconds)
 
     async def _run(self) -> None:
         if self._redis is None:  # start() checks; kept explicit for the type checker

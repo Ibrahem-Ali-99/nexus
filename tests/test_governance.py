@@ -391,3 +391,30 @@ async def test_a_silent_half_open_subscription_is_detected_and_caches_bypassed()
         await _until(lambda: bus.fresh)
     finally:
         await bus.stop()
+
+
+async def test_the_control_epoch_backstop_resets_caches_once_per_move_and_survives_errors() -> None:
+    recorder = _Recorder()
+    values: list[object] = [5, 5, 6, RuntimeError("down"), 6, 9]
+
+    async def epoch() -> int:
+        value = values.pop(0) if values else 9
+        if isinstance(value, Exception):
+            raise value
+        return int(value)  # type: ignore[call-overload]
+
+    bus = InvalidationBus(
+        None, replicas=2, apply=recorder.apply, reset=recorder.reset, epoch=epoch,
+        epoch_seconds=0.01,
+    )  # fmt: skip
+    assert not await bus.check_epoch()  # first read only records
+    assert not await bus.check_epoch()
+    assert await bus.check_epoch()  # 5 -> 6
+    assert recorder.resets == 1
+    with pytest.raises(RuntimeError):
+        await bus.check_epoch()
+    bus.start()  # the poller logs the failure and keeps going
+    try:
+        await _until(lambda: recorder.resets >= 2)  # 6 -> 9
+    finally:
+        await bus.stop()
