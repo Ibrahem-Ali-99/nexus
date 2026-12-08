@@ -20,7 +20,7 @@ import json
 import logging
 import os
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
@@ -45,10 +45,16 @@ ON CONFLICT DO NOTHING
 INSERT_DECISION = """
 INSERT INTO nexus.routing_decision (
     request_id, ts, tenant_id, strategy, policy_version, chosen, reason_code,
-    classification_inputs, top_candidates, route, route_version, candidates, inputs, attempts
+    classification_inputs, top_candidates, route, route_version, candidates, inputs, attempts,
+    shadow
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13::jsonb,
-          $14::jsonb)
+          $14::jsonb, $15::jsonb)
 ON CONFLICT DO NOTHING
+"""
+
+
+UPDATE_SHADOW_COUNT = """
+UPDATE nexus.shadow_policy SET decisions_recorded = decisions_recorded + $2 WHERE name = $1
 """
 
 
@@ -71,6 +77,8 @@ class DecisionRecord:
     # M4: every upstream attempt in order ({"model", "outcome", optional "status"}); appended
     # while the request runs, so it is complete when the record is written at the end.
     attempts: list[dict[str, Any]] = field(default_factory=list)
+    # M7: the shadow policy's decision for a sampled request (never served), else None.
+    shadow: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,7 @@ class UsageRecord:
             json.dumps(d.candidates, sort_keys=True),
             json.dumps(d.inputs, sort_keys=True),
             json.dumps(d.attempts, sort_keys=True),
+            None if d.shadow is None else json.dumps(d.shadow, sort_keys=True),
         )
 
 
@@ -389,6 +398,25 @@ class PostgresLedgerStore:
                 decisions = [row for r in records if (row := r.decision_row()) is not None]
                 if decisions:
                     await connection.executemany(INSERT_DECISION, decisions)
+                shadows = Counter(
+                    r.decision.shadow["name"]
+                    for r in records
+                    if r.decision is not None and r.decision.shadow is not None
+                )
+                for name, count in sorted(shadows.items()):
+                    # The shadow's decision cap (M7). A replayed spill batch may count twice;
+                    # that only stops the shadow early. A savepoint keeps a failing counter
+                    # from rejecting the batch's request and decision rows.
+                    # (The tenant transaction is opened with a raw BEGIN, so the savepoint
+                    # is explicit rather than asyncpg's nested transaction().)
+                    await connection.execute("SAVEPOINT shadow_count")
+                    try:
+                        await connection.execute(UPDATE_SHADOW_COUNT, name, count)
+                    except asyncpg.PostgresError:
+                        await connection.execute("ROLLBACK TO SAVEPOINT shadow_count")
+                        log.warning("shadow decision counter not advanced", exc_info=True)
+                    else:
+                        await connection.execute("RELEASE SAVEPOINT shadow_count")
         except Exception as error:
             if is_permanent(error):
                 raise RecordRejectedError(type(error).__name__) from error

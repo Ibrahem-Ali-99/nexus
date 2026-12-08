@@ -15,7 +15,7 @@ from nexus.store.db import Database, unavailable_as_error
 
 _COLUMNS = (
     "request_id, ts, strategy, policy_version, chosen, reason_code, classification_inputs, "
-    "top_candidates, route, route_version, candidates, inputs, attempts"
+    "top_candidates, route, route_version, candidates, inputs, attempts, shadow"
 )
 MAX_PAGE = 200
 
@@ -59,7 +59,14 @@ class DecisionReader:
 
 def _record(row: Any) -> dict[str, Any]:  # noqa: ANN401 (asyncpg.Record)
     data = dict(row)
-    for key in ("classification_inputs", "top_candidates", "candidates", "inputs", "attempts"):
+    for key in (
+        "classification_inputs",
+        "top_candidates",
+        "candidates",
+        "inputs",
+        "attempts",
+        "shadow",
+    ):
         if isinstance(data[key], str):
             data[key] = json.loads(data[key])
     data["request_id"] = str(data["request_id"])

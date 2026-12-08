@@ -472,10 +472,14 @@ def _evidence(name: str, data: dict[str, object]) -> None:
         "test": name,
         "git_sha": sha,
         "dirty_tree": dirty,
-        "host": {"system": platform.platform(), "processor": platform.processor(),
-                 "cpus": os.cpu_count(), "python": platform.python_version()},
+        "host": {
+            "system": platform.platform(),
+            "processor": platform.processor(),
+            "cpus": os.cpu_count(),
+            "python": platform.python_version(),
+        },
         "measured": data,
-    }  # fmt: skip
+    }
     (path / f"{name}.json").write_text(json.dumps(record, indent=2, default=str))
 
 
@@ -634,3 +638,104 @@ async def test_admin_limits_apply_to_the_key(live: Live) -> None:
         )
     assert limited.value.code == "rate_limit_exceeded"
     assert int(limited.value.response.headers["retry-after"]) >= 1
+
+
+async def test_shadow_policy_records_without_affecting_requests_and_stops_at_its_cap(  # noqa: PLR0915
+    live: Live, tenants: Tenants
+) -> None:
+    """M7 shadow mode end to end: explicit creation (validated, audited), live responses
+    unchanged, shadow decisions recorded under RLS in the decision record, the decision cap,
+    the report (agreement with an exact interval, predicted cost), disable and delete."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    shadow = {
+        "name": "cand",
+        "target_route": "chat",
+        "definition": {"strategy": "static", "candidates": ["t/long", "t/echo"]},
+        "sample_rate": 1.0,
+        "max_decisions": 2,
+        "expires_in_days": 3,
+    }
+    async with httpx.AsyncClient() as http:
+        r = await http.post(f"{base}/shadow-policies", headers=headers, json=shadow)
+        assert r.status_code == 404  # the target route must exist
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json={
+                "name": "chat",
+                "activate": True,
+                "definition": {"strategy": "static", "candidates": ["t/echo"]},
+            },
+        )
+        assert r.status_code == 201, r.text
+        for bad in (
+            {"definition": {"strategy": "knn", "candidates": ["t/echo"]}},  # G1 failed
+            {"sample_rate": 0},
+            {"expires_in_days": 31},
+        ):
+            r = await http.post(f"{base}/shadow-policies", headers=headers, json=shadow | bad)
+            assert r.status_code == 422, (bad, r.text)
+        r = await http.post(f"{base}/shadow-policies", headers=headers, json=shadow)
+        assert r.status_code == 201, r.text
+        assert r.json()["decisions_recorded"] == 0
+        r = await http.post(
+            f"{base}/shadow-policies", headers=headers, json=shadow | {"name": "two"}
+        )
+        assert r.status_code == 409  # one enabled shadow per route
+        client = live.sdk((await live.new_key())["key"])
+        ids = []
+        for _ in range(3):
+            raw = await client.chat.completions.with_raw_response.create(
+                model="chat", messages=[{"role": "user", "content": "x"}], max_tokens=4
+            )
+            assert raw.headers["x-nexus-model"] == "t/echo"  # the shadow never serves
+            ids.append(raw.headers["x-nexus-request-id"])
+            await live.row(ids[-1])
+            await asyncio.sleep(0.2)  # the counter is advanced with the ledger flush
+        records = [(await http.get(f"{base}/decisions/{i}", headers=headers)).json() for i in ids]
+        shadows = [rec["shadow"] for rec in records]
+        assert shadows[0] is not None
+        assert shadows[1] is not None
+        assert shadows[2] is None  # the cap of 2 was reached
+        assert shadows[0]["chosen"] == "t/long"
+        assert shadows[0]["agreement"] is False
+        assert shadows[0]["predicted_cost_delta_usd"] == 0.0  # same list prices
+        assert all(rec["chosen"] == "t/echo" for rec in records)
+        # Tenant B sees neither the policy nor its decisions.
+        other = f"{live.admin}/admin/v1/tenants/{tenants.b}"
+        r = await http.get(f"{other}/shadow-policies", headers=headers)
+        assert r.json() == {"shadow_policies": []}
+        r = await http.get(f"{other}/shadow-policies/cand/report", headers=headers)
+        assert r.status_code == 404
+        r = await http.get(f"{base}/shadow-policies/cand/report", headers=headers)
+        report = r.json()
+        assert (report["decisions"], report["agreed"], report["live_ok"]) == (2, 0, 2)
+        assert report["agreement_rate"] == 0.0
+        assert report["agreement_ci95"][0] == 0.0
+        assert report["shadow_models"] == {"t/long": 2}
+        assert "PREDICTED" in report["label"]
+        r = await http.post(
+            f"{base}/shadow-policies/cand/state", headers=headers, json={"enabled": False}
+        )
+        assert r.status_code == 204
+        [listed] = (await http.get(f"{base}/shadow-policies", headers=headers)).json()[
+            "shadow_policies"
+        ]
+        assert (listed["enabled"], listed["decisions_recorded"]) == (False, 2)
+        assert (
+            await http.delete(f"{base}/shadow-policies/cand", headers=headers)
+        ).status_code == 204
+        assert (
+            await http.delete(f"{base}/shadow-policies/cand", headers=headers)
+        ).status_code == 404
+    actions = await live.owner.fetch(
+        "SELECT action, outcome FROM nexus.audit_log WHERE tenant_id = $1 "
+        "AND action LIKE 'shadow.%' ORDER BY seq",
+        live.tenant,
+    )
+    assert [(a["action"], a["outcome"]) for a in actions if a["outcome"] == "ok"] == [
+        ("shadow.create", "ok"),
+        ("shadow.state", "ok"),
+        ("shadow.delete", "ok"),
+    ]

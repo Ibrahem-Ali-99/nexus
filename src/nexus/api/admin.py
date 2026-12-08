@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus.auth.admin import AdminAuthenticator, KeyNotFoundError, KeyService, TenantNotFoundError
 from nexus.auth.principal import Authenticator
+from nexus.evaluation.stats import clopper_pearson
 from nexus.governance.invalidation import Event, Kind
 from nexus.governance.rbac import (
     Actor,
@@ -44,9 +45,16 @@ from nexus.metering.budget import BudgetLedger, BudgetMode, BudgetScope
 from nexus.metering.limits import Limits, LimitStore, UnknownKeyError
 from nexus.pipeline.drain import Drain
 from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
+from nexus.policy.shadow_store import (
+    MAX_SHADOW_DAYS,
+    ShadowConflictError,
+    ShadowNotFoundError,
+    ShadowStore,
+)
 from nexus.routing.routes import NAME_PATTERN, PolicyError
 from nexus.store.db import CrossTenantWriteError, StoreUnavailableError
 from nexus.store.decisions import MAX_PAGE, DecisionReader
+from nexus.store.evaluation import EvalRunConflictError, EvalRunStore
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.tiers import PrivacyTier
 
@@ -72,6 +80,8 @@ class AdminServices:
     governance: Governance | None = None
     key_rotation_grace: timedelta = timedelta(hours=1)
     configuration: Callable[[], dict[str, Any]] | None = None
+    shadows: ShadowStore | None = None
+    evaluations: EvalRunStore | None = None
 
 
 # Request models -------------------------------------------------------------------------------
@@ -100,6 +110,29 @@ class CreateRouteRequest(_Strict):
     name: str = Field(min_length=1, max_length=128)
     definition: dict[str, Any]
     activate: bool = False
+
+
+class CreateShadowRequest(_Strict):
+    """A shadow policy (M7): a candidate route decided beside ``target_route``, never served."""
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+    target_route: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+    definition: dict[str, Any]
+    sample_rate: float = Field(gt=0, le=1)
+    max_decisions: int = Field(ge=1, le=10_000_000)
+    expires_in_days: int = Field(default=7, ge=1, le=MAX_SHADOW_DAYS)
+    enabled: bool = True
+
+
+class ShadowStateRequest(_Strict):
+    enabled: bool
+
+
+class RegisterRunRequest(_Strict):
+    """A run produced by ``python -m nexus.evaluation.experiments run`` (report + provenance)."""
+
+    report: dict[str, Any]
+    provenance: dict[str, Any]
 
 
 class ActivateRouteRequest(_Strict):
@@ -821,6 +854,173 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
         except RouteNotFoundError as error:
             raise HTTPException(status_code=404, detail="route not active") from error
         return Response(status_code=204)
+
+    # Shadow policies (M7) ---------------------------------------------------------------------
+    def shadow_name(name: str) -> str:
+        if not NAME_PATTERN.fullmatch(name):
+            raise HTTPException(status_code=404, detail="shadow policy not found")
+        return name
+
+    @app.post("/admin/v1/tenants/{tenant_id}/shadow-policies", status_code=201)
+    async def create_shadow(
+        tenant_id: uuid.UUID, body: CreateShadowRequest, actor: Actor = Authenticated
+    ) -> dict[str, Any]:
+        await allow(actor, Permission.ROUTE_WRITE, tenant_id)
+        shadows = need(services.shadows, "shadow store")
+        try:
+            async with governance().change(
+                actor, action="shadow.create", tenant_id=tenant_id, target_type="shadow_policy",
+                target_id=body.name,
+            ) as change:  # fmt: skip
+                created = await shadows.create(
+                    tenant_id, name=body.name, target_route=body.target_route,
+                    definition=body.definition, sample_rate=body.sample_rate,
+                    max_decisions=body.max_decisions, days=body.expires_in_days,
+                    enabled=body.enabled,
+                )  # fmt: skip
+                change.details |= {
+                    "target_route": body.target_route, "sample_rate": repr(body.sample_rate),
+                    "max_decisions": body.max_decisions, "enabled": body.enabled,
+                    "expires_at": created.expires_at.isoformat(),
+                }  # fmt: skip
+                change.events.append(Event(Kind.TENANT, tenant_id))
+        except PolicyError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except ShadowNotFoundError as error:
+            raise HTTPException(status_code=404, detail="target route not found") from error
+        except ShadowConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return created.as_json()
+
+    @app.get("/admin/v1/tenants/{tenant_id}/shadow-policies")
+    async def list_shadows(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:
+        await allow(actor, Permission.ROUTE_READ, tenant_id)
+        policies = await need(services.shadows, "shadow store").list(tenant_id)
+        return {"shadow_policies": [p.as_json() for p in policies]}
+
+    @app.post("/admin/v1/tenants/{tenant_id}/shadow-policies/{name}/state", status_code=204)
+    async def shadow_state(
+        tenant_id: uuid.UUID, name: str, body: ShadowStateRequest, actor: Actor = Authenticated
+    ) -> Response:
+        await allow(actor, Permission.ROUTE_WRITE, tenant_id)
+        name = shadow_name(name)
+        shadows = need(services.shadows, "shadow store")
+        try:
+            async with governance().change(
+                actor, action="shadow.state", tenant_id=tenant_id, target_type="shadow_policy",
+                target_id=name,
+            ) as change:  # fmt: skip
+                await shadows.set_enabled(tenant_id, name, enabled=body.enabled)
+                change.details["enabled"] = body.enabled
+                change.events.append(Event(Kind.TENANT, tenant_id))
+        except ShadowNotFoundError as error:
+            raise HTTPException(status_code=404, detail="shadow policy not found") from error
+        except ShadowConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return Response(status_code=204)
+
+    @app.delete("/admin/v1/tenants/{tenant_id}/shadow-policies/{name}", status_code=204)
+    async def delete_shadow(
+        tenant_id: uuid.UUID, name: str, actor: Actor = Authenticated
+    ) -> Response:
+        await allow(actor, Permission.ROUTE_WRITE, tenant_id)
+        name = shadow_name(name)
+        shadows = need(services.shadows, "shadow store")
+        try:
+            async with governance().change(
+                actor, action="shadow.delete", tenant_id=tenant_id, target_type="shadow_policy",
+                target_id=name,
+            ) as change:  # fmt: skip
+                await shadows.delete(tenant_id, name)
+                change.events.append(Event(Kind.TENANT, tenant_id))
+        except ShadowNotFoundError as error:
+            raise HTTPException(status_code=404, detail="shadow policy not found") from error
+        return Response(status_code=204)
+
+    @app.get("/admin/v1/tenants/{tenant_id}/shadow-policies/{name}/report")
+    async def shadow_report(
+        tenant_id: uuid.UUID, name: str, actor: Actor = Authenticated
+    ) -> dict[str, Any]:
+        await allow(actor, Permission.DECISION_READ, tenant_id)
+        name = shadow_name(name)
+        try:
+            report = await need(services.shadows, "shadow store").report(tenant_id, name)
+        except ShadowNotFoundError as error:
+            raise HTTPException(status_code=404, detail="shadow policy not found") from error
+        n = report["decisions"]
+        report["agreement_rate"] = report["agreed"] / n if n else None
+        report["agreement_ci95"] = clopper_pearson(report["agreed"], n) if n else None
+        report["label"] = (
+            "MEASURED agreement between live and shadow decisions; the cost delta is PREDICTED "
+            "from list prices and token estimates, not realised, and says nothing about quality"
+        )
+        return report
+
+    # Evaluation runs (M7, operator only) -------------------------------------------------------
+    @app.post("/admin/v1/evaluations/runs", status_code=201)
+    async def register_run(
+        body: RegisterRunRequest, actor: Actor = Authenticated
+    ) -> dict[str, Any]:
+        await allow(actor, Permission.EVALUATION_WRITE, None)
+        store = need(services.evaluations, "evaluation store")
+        try:
+            async with governance().change(
+                actor, action="evaluation.register", tenant_id=None, target_type="eval_run",
+                target_id=str(body.provenance.get("run_id", ""))[:200],
+            ):  # fmt: skip
+                await store.register(body.report, body.provenance)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except EvalRunConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return {"run_id": body.provenance["run_id"]}
+
+    @app.get("/admin/v1/evaluations/runs")
+    async def list_runs(
+        experiment: str | None = None, limit: int = 50, actor: Actor = Authenticated
+    ) -> dict[str, Any]:
+        await allow(actor, Permission.EVALUATION_READ, None)
+        _page(limit)
+        store = need(services.evaluations, "evaluation store")
+        return {"runs": await store.list(experiment=experiment, limit=limit)}
+
+    @app.get("/admin/v1/evaluations/runs/{run_id}")
+    async def get_run(run_id: str, actor: Actor = Authenticated) -> dict[str, Any]:
+        await allow(actor, Permission.EVALUATION_READ, None)
+        run = await need(services.evaluations, "evaluation store").get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return run
+
+    @app.get("/admin/v1/evaluations/compare")
+    async def compare_registered(
+        baseline: str, candidate: str, actor: Actor = Authenticated
+    ) -> dict[str, Any]:
+        """Per-arm summary deltas of two registered runs on the same dataset. Descriptive: the
+        paired, interval-based regression check needs the per-item outcomes and runs offline
+        (``python -m nexus.evaluation.experiments compare``)."""
+        await allow(actor, Permission.EVALUATION_READ, None)
+        store = need(services.evaluations, "evaluation store")
+        base, cand = await store.get(baseline), await store.get(candidate)
+        if base is None or cand is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        if base["dataset_fingerprint"] != cand["dataset_fingerprint"]:
+            raise HTTPException(status_code=409, detail="runs used different datasets")
+        arms = {}
+        for name, b in base["report"]["arms"].items():
+            c = cand["report"]["arms"].get(name)
+            if c is None:
+                continue
+            arms[name] = {
+                "quality_delta": c["quality_mean"] - b["quality_mean"],
+                "cost_delta_usd": c["cost_total_usd"] - b["cost_total_usd"],
+                "error_rate_delta": c["error_rate"] - b["error_rate"],
+            }
+        return {
+            "baseline": baseline, "candidate": candidate, "arms": arms,
+            "candidate_regression": cand["regression"],
+            "label": "descriptive deltas of MEASURED offline runs; not production results",
+        }  # fmt: skip
 
     # Reading: decisions, usage, audit ---------------------------------------------------------
     @app.get("/admin/v1/tenants/{tenant_id}/decisions/{request_id}")

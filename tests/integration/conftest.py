@@ -86,6 +86,7 @@ TENANT_TABLES = (
     "budget_reservation",
     "budget",
     "rate_limit",
+    "shadow_policy",
     "route_active",
     "route",
     "routing_decision",

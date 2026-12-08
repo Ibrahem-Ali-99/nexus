@@ -1,0 +1,17 @@
+{
+  "name": "e1-model-comparison",
+  "dataset": "llmrouterbench@bench-release-s3000-seed0",
+  "evaluator": {"name": "precomputed_score", "params": {"threshold": 0.5}},
+  "executor": "precomputed",
+  "arms": [
+    {"name": "gpt-5", "model": "gpt-5"},
+    {"name": "gemini-2.5-pro", "model": "gemini-2.5-pro"},
+    {"name": "gemini-2.5-flash", "model": "gemini-2.5-flash"},
+    {"name": "deepseek-v3-0324", "model": "deepseek-v3-0324"},
+    {"name": "qwen3-235b-a22b-2507", "model": "qwen3-235b-a22b-2507"}
+  ],
+  "baseline": "gpt-5",
+  "seed": 20261208,
+  "resamples": 2000,
+  "thresholds": {"max_quality_drop": 0.02, "max_cost_increase": 0.1}
+}

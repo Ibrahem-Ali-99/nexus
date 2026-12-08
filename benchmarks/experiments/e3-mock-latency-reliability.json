@@ -1,0 +1,24 @@
+{
+  "name": "e3-mock-latency-reliability",
+  "dataset": "mock-smoke@v1",
+  "evaluator": {"name": "exact_match"},
+  "executor": "endpoint",
+  "endpoint": "http://127.0.0.1:9100",
+  "budget": {"max_requests": 400, "max_cost_usd": 1.0, "concurrency": 4, "timeout_seconds": 10},
+  "prices": {
+    "mock-echo:tokens=4": {"input_per_mtok": 1.0, "output_per_mtok": 2.0},
+    "mock-echo:tokens=4,ttft=40": {"input_per_mtok": 1.0, "output_per_mtok": 2.0},
+    "mock-echo:tokens=2": {"input_per_mtok": 0.5, "output_per_mtok": 1.0},
+    "mock-echo:status=503": {"input_per_mtok": 1.0, "output_per_mtok": 2.0}
+  },
+  "arms": [
+    {"name": "reference", "model": "mock-echo:tokens=4"},
+    {"name": "slow", "model": "mock-echo:tokens=4,ttft=40"},
+    {"name": "truncated", "model": "mock-echo:tokens=2"},
+    {"name": "unavailable", "model": "mock-echo:status=503"}
+  ],
+  "baseline": "reference",
+  "seed": 20261208,
+  "resamples": 1000,
+  "thresholds": {"max_quality_drop": 0.02, "max_error_rate": 0.05, "max_p95_latency_ms": 30}
+}

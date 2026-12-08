@@ -1,0 +1,18 @@
+{
+  "name": "e2-route-policies",
+  "dataset": "llmrouterbench@bench-release-s3000-seed0",
+  "evaluator": {"name": "precomputed_score", "params": {"threshold": 0.5}},
+  "executor": "precomputed",
+  "arms": [
+    {"name": "static-gpt-5", "route": {"strategy": "static", "candidates": ["gpt-5"]}},
+    {"name": "cheapest-3", "route": {"strategy": "cheapest",
+      "candidates": ["gpt-5", "gemini-2.5-flash", "deepseek-v3-0324"]}},
+    {"name": "rule-long-to-gpt-5", "route": {"strategy": "rule",
+      "candidates": ["gpt-5", "gemini-2.5-flash"], "default_model": "gemini-2.5-flash",
+      "rules": [{"name": "long", "when": {"min_input_tokens": 1500}, "targets": ["gpt-5"]}]}}
+  ],
+  "baseline": "static-gpt-5",
+  "seed": 20261208,
+  "resamples": 2000,
+  "thresholds": {"max_quality_drop": 0.02, "max_cost_increase": 0.0}
+}

@@ -13,6 +13,7 @@ in depth against a faulty strategy.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -90,6 +91,63 @@ def _candidate(deployment: Deployment) -> Candidate:
         output_price_per_mtok=float(price.output_per_mtok) if price else 0.0,
         region=deployment.region,
     )
+
+
+# --- Shadow evaluation (M7): a candidate route decided beside the live one, never served ------
+
+
+def shadow_sampled(name: str, request_id: uuid.UUID, rate: float) -> bool:
+    """Deterministic per (shadow, request): replaying a request gives the same answer."""
+    digest = hashlib.sha256(f"{name}:{request_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64 < rate
+
+
+def estimated_cost(deployment: Deployment, input_tokens: int, output_tokens: int) -> float:
+    candidate = _candidate(deployment)
+    return (
+        input_tokens * candidate.input_price_per_mtok
+        + output_tokens * candidate.output_price_per_mtok
+    ) / 1e6
+
+
+def shadow_decision(
+    *,
+    name: str,
+    policy: RoutePolicy,
+    requested: str,
+    deployments: Mapping[str, Deployment],
+    requirements: Requirements,
+    primary: Selection,
+) -> dict[str, Any]:
+    """What ``policy`` would have chosen for this request, through the same constraint filter.
+
+    Pure and content-free. The predicted cost delta uses list prices and the request's token
+    estimate (the client's output limit, else the shadow route's assumed output); it is a
+    prediction, never a realised saving.
+    """
+    selection = select_model(
+        requested=requested, route=policy, deployments=deployments, requirements=requirements
+    )
+    chosen = selection.decision.chosen
+    live = primary.decision.chosen
+    out_tokens = requirements.requested_output_tokens or policy.preferences.assumed_output_tokens
+    delta = None
+    if chosen is not None and live is not None:
+        delta = round(
+            estimated_cost(deployments[chosen], requirements.estimated_input_tokens, out_tokens)
+            - estimated_cost(deployments[live], requirements.estimated_input_tokens, out_tokens),
+            10,
+        )
+    return {
+        "name": name,
+        "policy_version": selection.decision.policy_version,
+        "strategy": selection.decision.strategy,
+        "chosen": chosen,
+        "reason_code": selection.decision.reason_code,
+        "agreement": chosen == live,
+        "predicted_cost_delta_usd": delta,
+        "excluded": dict(sorted(selection.excluded.items())),
+    }
 
 
 # --- Snapshots: the decision inputs as JSON, for the decision record and offline replay ------

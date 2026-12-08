@@ -20,7 +20,13 @@ from hypothesis import strategies as st
 from nexus.evaluation.replay import mismatches, replay
 from nexus.policy.constraints import Requirements, exclusion
 from nexus.policy.model import Deployment, Price
-from nexus.policy.selection import from_snapshot, select_model, snapshot
+from nexus.policy.selection import (
+    from_snapshot,
+    select_model,
+    shadow_decision,
+    shadow_sampled,
+    snapshot,
+)
 from nexus.routing.routes import (
     PolicyError,
     RoutePolicy,
@@ -556,3 +562,56 @@ def test_mismatches_detects_a_tampered_record() -> None:
         record["candidates"][0]["rank"],
     )
     assert mismatches(record) == ["ranked"]
+
+
+# --- Shadow evaluation (M7) -------------------------------------------------------------------
+
+
+@settings(max_examples=1000)
+@given(registries, requirements, policies(), policies(), st.sampled_from(ALIASES))
+def test_a_shadow_decision_never_relaxes_a_constraint_or_changes_the_live_one(
+    registry: dict[str, Deployment],
+    req: Requirements,
+    live_route: RoutePolicy,
+    shadow_route: RoutePolicy,
+    requested: str,
+) -> None:
+    primary = select_model(
+        requested=requested, route=live_route, deployments=registry, requirements=req
+    )
+    before = primary.decision
+    shadow = shadow_decision(
+        name="s",
+        policy=shadow_route,
+        requested=requested,
+        deployments=registry,
+        requirements=req,
+        primary=primary,
+    )
+    assert primary.decision == before  # the live decision is untouched
+    if shadow["chosen"] is not None:
+        assert shadow["chosen"] in shadow_route.candidates
+        assert _hard_constraints_hold(registry[shadow["chosen"]], req, shadow_route)
+    assert shadow["agreement"] == (shadow["chosen"] == before.chosen)
+    if shadow["predicted_cost_delta_usd"] is not None:
+        assert shadow["chosen"] is not None
+        assert before.chosen is not None
+    assert set(shadow) == {
+        "name",
+        "policy_version",
+        "strategy",
+        "chosen",
+        "reason_code",
+        "agreement",
+        "predicted_cost_delta_usd",
+        "excluded",
+    }
+
+
+def test_shadow_sampling_is_deterministic_and_close_to_the_rate() -> None:
+    ids = [uuid.UUID(int=i) for i in range(20_000)]
+    hits = [shadow_sampled("s", i, 0.1) for i in ids]
+    assert hits == [shadow_sampled("s", i, 0.1) for i in ids]
+    assert 0.09 < sum(hits) / len(ids) < 0.11
+    assert all(shadow_sampled("s", i, 1.0) for i in ids[:100])
+    assert hits != [shadow_sampled("other", i, 0.1) for i in ids]

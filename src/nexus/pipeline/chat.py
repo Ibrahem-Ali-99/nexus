@@ -16,7 +16,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol, TypeVar
@@ -43,8 +43,15 @@ from nexus.pipeline.request import ChatRequest, parse_chat_request, recordable_m
 from nexus.policy.classification import effective_classification
 from nexus.policy.constraints import Requirements
 from nexus.policy.model import Deployment
-from nexus.policy.routes_store import ActiveRoute
-from nexus.policy.selection import IneligibleChoiceError, Selection, select_model, snapshot
+from nexus.policy.routes_store import ActiveRoute, Shadow
+from nexus.policy.selection import (
+    IneligibleChoiceError,
+    Selection,
+    select_model,
+    shadow_decision,
+    shadow_sampled,
+    snapshot,
+)
 from nexus.providers.egress import EgressDeniedError, EgressPermit
 from nexus.providers.types import (
     ProviderAdapter,
@@ -306,6 +313,17 @@ class ChatPipeline:
                 ),
             )
             self._metrics.routing.labels(routed.strategy, routed.reason_code).inc()
+            if active is not None and active.shadow is not None:
+                shadow = self._shadow(
+                    active.shadow,
+                    request_id=request_id,
+                    requested=request.model,
+                    deployments=deployments,
+                    requirements=requirements,
+                    primary=selection,
+                )
+                if shadow is not None:
+                    decision = replace(decision, shadow=shadow)
             if routed.chosen is None:
                 raise errors.no_eligible_model()
             deployment = deployments[routed.chosen]
@@ -351,6 +369,41 @@ class ChatPipeline:
             input_bound=input_token_bound(request.upstream_body),
             slot=slot,
         )
+
+    def _shadow(
+        self,
+        shadow: Shadow,
+        *,
+        request_id: uuid.UUID,
+        requested: str,
+        deployments: Mapping[str, Deployment],
+        requirements: Requirements,
+        primary: Selection,
+    ) -> dict[str, Any] | None:
+        """The shadow policy's decision for a sampled request (M7). Pure computation, no
+        provider call; any failure is counted and dropped, never affecting the request."""
+        if not shadow_sampled(shadow.name, request_id, shadow.sample_rate):
+            return None
+        try:
+            result = shadow_decision(
+                name=shadow.name, policy=shadow.policy, requested=requested,
+                deployments=deployments, requirements=requirements, primary=primary,
+            )  # fmt: skip
+        except Exception:  # a shadow must never fail the live request
+            log.warning(
+                "shadow evaluation failed", exc_info=True, extra={"nexus": {"shadow": shadow.name}}
+            )
+            self._metrics.shadow.labels("error").inc()
+            return None
+        outcome = (
+            "no_eligible"
+            if result["chosen"] is None
+            else "agree"
+            if result["agreement"]
+            else "disagree"
+        )
+        self._metrics.shadow.labels(outcome).inc()
+        return result
 
     @staticmethod
     def _select(

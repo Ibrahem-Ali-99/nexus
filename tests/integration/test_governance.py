@@ -30,6 +30,7 @@ from nexus.pipeline.drain import Drain
 from nexus.policy.routes_store import RouteStore
 from nexus.store.db import Database
 from nexus.store.decisions import DecisionReader
+from nexus.store.evaluation import EvalRunStore
 from nexus.telemetry.metrics import GatewayMetrics
 from tests.integration.conftest import ADMIN_URL, Tenants
 
@@ -85,6 +86,7 @@ def _services(
         limits=LimitStore(admin_database),
         governance=Governance(admin_database, PEPPERS, env="test", static_check=static, bus=bus),
         configuration=lambda: {"settings": {}, "fingerprint": "x"},
+        evaluations=EvalRunStore(admin_database),
     )
 
 
@@ -446,8 +448,11 @@ async def test_tenant_retention_and_deleted_tenant_purge(
             "INSERT INTO nexus.request_log (id, ts, tenant_id, api_key_id, model_alias, stream, "
             "status, http_status, latency_ms) VALUES ($1, now() - make_interval(days => $3), $2, "
             "$4, 'm', false, 'ok', 200, 1)",
-            request_id, tenant, age, uuid.UUID(key["id"]),
-        )  # fmt: skip
+            request_id,
+            tenant,
+            age,
+            uuid.UUID(key["id"]),
+        )
     while await owner.fetchval("SELECT nexus.apply_tenant_retention(1000)"):
         pass
     remaining = {
@@ -631,10 +636,13 @@ async def test_admin_api_without_an_admin_database_refuses_everything(database: 
         return True
 
     services = AdminServices(
-        admin=static, keys=None,
+        admin=static,
+        keys=None,
         authenticator=Authenticator(database.auth_lookup, PEPPERS, env="test", ttl_seconds=0),
-        metrics=GatewayMetrics(), drain=Drain(), ready=ready,
-    )  # fmt: skip
+        metrics=GatewayMetrics(),
+        drain=Drain(),
+        ready=ready,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_admin_app(services)), base_url="http://a"
     ) as client:
@@ -811,3 +819,94 @@ async def test_the_control_epoch_only_moves_forward_and_only_the_admin_role_move
             await connection.execute("UPDATE nexus.control_epoch SET epoch = epoch + 1")
     with pytest.raises(asyncpg.RaiseError):
         await owner.execute("UPDATE nexus.control_epoch SET epoch = 0")
+
+
+# Evaluation history (M7) -------------------------------------------------------------------
+def _run(run_id: str, *, regression: bool, quality: float) -> dict[str, Any]:
+    return {
+        "report": {
+            "experiment": "it-exp",
+            "dataset": "toy@v1",
+            "regression": regression,
+            "arms": {"a": {"quality_mean": quality, "cost_total_usd": 1.0, "error_rate": 0.0}},
+            "comparisons": {},
+        },
+        "provenance": {
+            "run_id": run_id,
+            "git_sha": "a" * 40,
+            "git_dirty": False,
+            "dataset_fingerprint": "b" * 64,
+        },
+    }
+
+
+async def test_evaluation_runs_are_operator_only_validated_audited_and_comparable(
+    admin: Admin, owner: asyncpg.Connection, tenants: Tenants
+) -> None:
+    suffix = uuid.uuid4().hex[:12]
+    first, second = f"eval-it-{suffix}-a", f"eval-it-{suffix}-b"
+    try:
+        tenant_admin = await admin.credential("tenant_admin", tenants.a)
+        for method, path, body in (
+            ("GET", "/admin/v1/evaluations/runs", None),
+            ("POST", "/admin/v1/evaluations/runs", _run(first, regression=False, quality=0.5)),
+        ):
+            r = await admin.call(method, path, tenant_admin, json=body)
+            assert r.status_code == 403, r.text
+        dirty = _run(first, regression=False, quality=0.5)
+        dirty["provenance"]["git_dirty"] = True
+        r = await admin.call("POST", "/admin/v1/evaluations/runs", json=dirty)
+        assert r.status_code == 422
+        bad = _run("not-a-run", regression=False, quality=0.5)
+        assert (await admin.call("POST", "/admin/v1/evaluations/runs", json=bad)).status_code == 422
+        for run_id, regression, quality in ((first, False, 0.5), (second, True, 0.4)):
+            r = await admin.call(
+                "POST",
+                "/admin/v1/evaluations/runs",
+                json=_run(run_id, regression=regression, quality=quality),
+            )
+            assert r.status_code == 201, r.text
+        r = await admin.call(
+            "POST", "/admin/v1/evaluations/runs", json=_run(first, regression=False, quality=0.5)
+        )
+        assert r.status_code == 409
+        r = await admin.call("GET", "/admin/v1/evaluations/runs?experiment=it-exp&limit=200")
+        assert {first, second} <= {run["run_id"] for run in r.json()["runs"]}
+        r = await admin.call("GET", f"/admin/v1/evaluations/runs/{first}")
+        assert r.json()["report"]["arms"]["a"]["quality_mean"] == 0.5
+        assert (await admin.call("GET", "/admin/v1/evaluations/runs/eval-none")).status_code == 404
+        r = await admin.call(
+            "GET", f"/admin/v1/evaluations/compare?baseline={first}&candidate={second}"
+        )
+        body = r.json()
+        assert body["arms"]["a"]["quality_delta"] == pytest.approx(-0.1)
+        assert body["candidate_regression"] is True
+        audited = await owner.fetchval(
+            "SELECT count(*) FROM nexus.audit_log WHERE action = 'evaluation.register' "
+            "AND outcome = 'ok' AND target_id IN ($1, $2)",
+            first,
+            second,
+        )
+        assert audited == 2
+        # The table is the operator's: the request-serving role cannot read it at all.
+    finally:
+        await owner.execute("DELETE FROM nexus.eval_run WHERE run_id IN ($1, $2)", first, second)
+
+
+async def test_the_serving_role_cannot_read_evaluation_runs_or_write_shadow_policies(
+    database: Database, tenants: Tenants
+) -> None:
+    async with database.tenant_transaction(tenants.a) as conn:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await conn.fetch("SELECT * FROM nexus.eval_run")
+    async with database.tenant_transaction(tenants.a) as conn:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await conn.execute(
+                "INSERT INTO nexus.shadow_policy (tenant_id, name, target_route, definition, "
+                "sample_rate, max_decisions, expires_at) VALUES ($1, 'x', 'r', "
+                "'{\"strategy\": \"static\"}', 1, 1, now() + interval '1 day')",
+                tenants.a,
+            )
+    async with database.tenant_transaction(tenants.a) as conn:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await conn.execute("UPDATE nexus.shadow_policy SET enabled = false")

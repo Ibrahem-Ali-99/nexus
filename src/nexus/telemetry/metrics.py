@@ -64,6 +64,10 @@ class GatewayMetrics:
         self.routing = Counter(
             "nexus_routing_decisions", "Routing decisions", ["strategy", "reason"], registry=r
         )
+        # M7 shadow evaluation: agree | disagree | no_eligible | error (never served).
+        self.shadow = Counter(
+            "nexus_shadow_decisions", "Shadow policy decisions", ["outcome"], registry=r
+        )
         # M4 reliability and budget events (labels are aliases, outcomes and scopes only).
         self.attempts = Counter(
             "nexus_upstream_attempt_failures",

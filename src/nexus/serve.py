@@ -51,11 +51,13 @@ from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Registry
 from nexus.policy.routes_store import RouteStore
+from nexus.policy.shadow_store import ShadowStore
 from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter, ResponseLimits
 from nexus.resilience.health import BreakerConfig, HealthTracker, RetryConfig
 from nexus.store.db import Database
 from nexus.store.decisions import DecisionReader
+from nexus.store.evaluation import EvalRunStore
 from nexus.telemetry.logging import configure_logging
 from nexus.telemetry.metrics import GatewayMetrics
 from nexus.telemetry.tracing import configure_tracing
@@ -281,6 +283,8 @@ async def build_runtime(settings: Settings) -> Runtime:
             ready=ready,
             routes=RouteStore(admin_database, ttl_seconds=0),
             decisions=DecisionReader(admin_database),
+            shadows=ShadowStore(admin_database),
+            evaluations=EvalRunStore(admin_database),
             visible_aliases=lambda tenant_id: _aliases(registry, tenant_id),
             budgets=BudgetLedger(admin_database, lease_seconds=1, presence_cache_seconds=0),
             limits=LimitStore(admin_database),

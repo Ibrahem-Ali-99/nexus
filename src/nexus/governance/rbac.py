@@ -33,6 +33,8 @@ class Permission(StrEnum):
     TENANT_LIST = "tenant.list"
     PLATFORM_READ = "platform.read"  # configuration view, global audit, chain verification
     DEPLOYMENT_WRITE = "deployment.write"  # global deployment capacity and enablement
+    EVALUATION_READ = "evaluation.read"  # registered offline evaluation runs (M7)
+    EVALUATION_WRITE = "evaluation.write"  # register a run
     # Tenant-scoped, operator only: lifecycle and the money/capacity envelope of the tenant
     TENANT_LIFECYCLE = "tenant.lifecycle"
     TENANT_ENVELOPE = "tenant.envelope"  # tenant budget, tenant limits, strict mode, retention
@@ -62,6 +64,8 @@ PLATFORM_PERMISSIONS = frozenset(
         Permission.TENANT_LIST,
         Permission.PLATFORM_READ,
         Permission.DEPLOYMENT_WRITE,
+        Permission.EVALUATION_READ,
+        Permission.EVALUATION_WRITE,
     }
 )
 _READ = frozenset(
