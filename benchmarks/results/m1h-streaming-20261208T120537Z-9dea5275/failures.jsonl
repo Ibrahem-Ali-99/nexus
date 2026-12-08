@@ -1,0 +1,152 @@
+{"arm": "direct", "block": 0, "concurrency": 1, "elapsed_ms": 60007.624, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": false, "test": "latency"}
+{"arm": "direct", "block": 0, "concurrency": 1, "elapsed_ms": 60015.271, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 3, "concurrency": 1, "elapsed_ms": 60000.605, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 4, "concurrency": 1, "elapsed_ms": 60007.206, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 6, "concurrency": 1, "elapsed_ms": 60000.218, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "medium", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 1, "concurrency": 1, "elapsed_ms": 59996.474, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 2, "concurrency": 1, "elapsed_ms": 59995.435, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 4, "concurrency": 16, "elapsed_ms": 60012.42, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 5, "concurrency": 16, "elapsed_ms": 60026.277, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 5, "concurrency": 16, "elapsed_ms": 60026.744, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 5, "concurrency": 16, "elapsed_ms": 60025.582, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 5, "concurrency": 16, "elapsed_ms": 60025.702, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 5, "concurrency": 16, "elapsed_ms": 60025.746, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 6, "concurrency": 16, "elapsed_ms": 60010.433, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 6, "concurrency": 16, "elapsed_ms": 60010.704, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 6, "concurrency": 16, "elapsed_ms": 60009.434, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 6, "concurrency": 16, "elapsed_ms": 60010.362, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "small", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 2, "bytes": 135, "concurrency": 16, "elapsed_ms": 19.146, "error": "bad_response@503", "exception": null, "phase": "body", "profile": "large", "status": 503, "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 4, "concurrency": 16, "elapsed_ms": 60019.346, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 6, "concurrency": 16, "elapsed_ms": 59998.778, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 7, "concurrency": 16, "elapsed_ms": 60015.234, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 7, "concurrency": 16, "elapsed_ms": 60014.538, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 8, "concurrency": 16, "elapsed_ms": 59998.571, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 8, "concurrency": 16, "elapsed_ms": 60000.516, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 9, "concurrency": 16, "elapsed_ms": 60020.58, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 9, "concurrency": 16, "elapsed_ms": 60020.429, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "direct", "block": 9, "concurrency": 16, "elapsed_ms": 60020.488, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 9, "concurrency": 16, "elapsed_ms": 60006.388, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"arm": "gateway", "block": 9, "concurrency": 16, "elapsed_ms": 60009.452, "error": "ReadTimeout@headers", "exception": "httpx.ReadTimeout", "message": "", "phase": "headers", "profile": "large", "root_cause": "asyncio.exceptions.CancelledError", "stream": true, "test": "latency"}
+{"elapsed_ms": 120280.104, "error": "ReadTimeout@connect", "exception": "httpx.ReadTimeout", "message": "", "phase": "connect", "root_cause": "asyncio.exceptions.CancelledError", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}
+{"done": true, "error": "incomplete_stream", "test": "streams"}

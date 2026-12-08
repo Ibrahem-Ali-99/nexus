@@ -1,0 +1,274 @@
+{
+  "protocol": "benchmarks/protocols/m1h_streaming.md",
+  "suite": "streaming",
+  "failures_by_type": {
+    "latency:ReadTimeout@headers": 28,
+    "latency:bad_response@503": 1,
+    "streams:ReadTimeout@connect": 1,
+    "streams:incomplete_stream": 122
+  },
+  "smoke": false,
+  "latency": [
+    {
+      "concurrency": 1,
+      "profile": "large",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 2,
+      "direct_p50_ms": 4.1814500000327826,
+      "direct_p99_ms": 4.703996000116604,
+      "gateway_n": 2000,
+      "gateway_errors": 0,
+      "gateway_p50_ms": 14.424349999899277,
+      "gateway_p99_ms": 27.777313999922626,
+      "overhead_p50": {
+        "point_ms": 10.242899999866495,
+        "ci95_low_ms": 10.13489750057488,
+        "ci95_high_ms": 10.340122501429505
+      },
+      "overhead_p99": {
+        "point_ms": 23.073317999806022,
+        "ci95_low_ms": 21.043084122989963,
+        "ci95_high_ms": 24.548562225199465
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": 1.640649999899324,
+        "ci95_low_ms": 1.630697501400391,
+        "ci95_high_ms": 1.6548999992892277
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": 2.6586990021132806,
+        "ci95_low_ms": 2.445329573270555,
+        "ci95_high_ms": 2.9650265004120215
+      }
+    },
+    {
+      "concurrency": 1,
+      "profile": "medium",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 1,
+      "direct_p50_ms": 2.2993000002315966,
+      "direct_p99_ms": 2.6772739996522428,
+      "gateway_n": 2000,
+      "gateway_errors": 0,
+      "gateway_p50_ms": 9.121650000452064,
+      "gateway_p99_ms": 17.66383099995437,
+      "overhead_p50": {
+        "point_ms": 6.822350000220467,
+        "ci95_low_ms": 6.760384999597591,
+        "ci95_high_ms": 6.894109999097964
+      },
+      "overhead_p99": {
+        "point_ms": 14.986557000302128,
+        "ci95_low_ms": 13.869397424325143,
+        "ci95_high_ms": 16.08008495020431
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": 1.6740999999456108,
+        "ci95_low_ms": 1.6580000009980722,
+        "ci95_high_ms": 1.6868512505880062
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": 2.578280998586706,
+        "ci95_low_ms": 2.446031249688076,
+        "ci95_high_ms": 2.800526998562418
+      }
+    },
+    {
+      "concurrency": 1,
+      "profile": "small",
+      "stream": false,
+      "direct_n": 2000,
+      "direct_errors": 1,
+      "direct_p50_ms": 0.5863999995199265,
+      "direct_p99_ms": 1.09412599929783,
+      "gateway_n": 2000,
+      "gateway_errors": 0,
+      "gateway_p50_ms": 1.8651000000318163,
+      "gateway_p99_ms": 2.8577809993839765,
+      "overhead_p50": {
+        "point_ms": 1.2787000005118898,
+        "ci95_low_ms": 1.2602487500544157,
+        "ci95_high_ms": 1.3022025002555893
+      },
+      "overhead_p99": {
+        "point_ms": 1.7636550000861464,
+        "ci95_low_ms": 1.6207112250340288,
+        "ci95_high_ms": 1.8914958005461815
+      }
+    },
+    {
+      "concurrency": 1,
+      "profile": "small",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 3,
+      "direct_p50_ms": 0.8633000015834114,
+      "direct_p99_ms": 1.338916000604513,
+      "gateway_n": 2000,
+      "gateway_errors": 0,
+      "gateway_p50_ms": 3.3675500008030212,
+      "gateway_p99_ms": 5.923404999266495,
+      "overhead_p50": {
+        "point_ms": 2.50424999921961,
+        "ci95_low_ms": 2.4855999999999767,
+        "ci95_high_ms": 2.5203500017596525
+      },
+      "overhead_p99": {
+        "point_ms": 4.584488998661982,
+        "ci95_low_ms": 4.102875849162502,
+        "ci95_high_ms": 5.017841998924268
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": 1.5164500000537373,
+        "ci95_low_ms": 1.5030949993843024,
+        "ci95_high_ms": 1.5266012500433135
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": 2.349098998274713,
+        "ci95_low_ms": 2.126225724400228,
+        "ci95_high_ms": 2.566192299249452
+      }
+    },
+    {
+      "concurrency": 16,
+      "profile": "large",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 3,
+      "direct_p50_ms": 28.69730000020354,
+      "direct_p99_ms": 228.8962959992203,
+      "gateway_n": 2000,
+      "gateway_errors": 9,
+      "gateway_p50_ms": 222.68219999932626,
+      "gateway_p99_ms": 382.15669999990496,
+      "overhead_p50": {
+        "point_ms": 193.98489999912272,
+        "ci95_low_ms": 191.75862999973106,
+        "ci95_high_ms": 195.95527749997927
+      },
+      "overhead_p99": {
+        "point_ms": 153.26040400068464,
+        "ci95_low_ms": 109.32601935174117,
+        "ci95_high_ms": 172.9901553994322
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": -1.2248000002728077,
+        "ci95_low_ms": -3.0655200009732653,
+        "ci95_high_ms": -0.3068824994898024
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": -144.05104999845196,
+        "ci95_low_ms": -172.12479244953647,
+        "ci95_high_ms": -121.8985364512174
+      }
+    },
+    {
+      "concurrency": 16,
+      "profile": "medium",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 0,
+      "direct_p50_ms": 20.81700000053388,
+      "direct_p99_ms": 200.7001959995432,
+      "gateway_n": 2000,
+      "gateway_errors": 0,
+      "gateway_p50_ms": 122.87004999961937,
+      "gateway_p99_ms": 192.54400599973445,
+      "overhead_p50": {
+        "point_ms": 102.05304999908549,
+        "ci95_low_ms": 100.65181125080471,
+        "ci95_high_ms": 103.69026500004566
+      },
+      "overhead_p99": {
+        "point_ms": -8.15618999980876,
+        "ci95_low_ms": -28.244543249237296,
+        "ci95_high_ms": 36.562741874196455
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": 1.1323999997330247,
+        "ci95_low_ms": -0.448158750168659,
+        "ci95_high_ms": 3.4819512503190633
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": -106.53848200097858,
+        "ci95_low_ms": -161.9788249752855,
+        "ci95_high_ms": -66.40227534898304
+      }
+    },
+    {
+      "concurrency": 16,
+      "profile": "small",
+      "stream": true,
+      "direct_n": 2000,
+      "direct_errors": 9,
+      "direct_p50_ms": 11.559900000065682,
+      "direct_p99_ms": 136.46141000044736,
+      "gateway_n": 2000,
+      "gateway_errors": 1,
+      "gateway_p50_ms": 49.104499999884865,
+      "gateway_p99_ms": 132.42545799981596,
+      "overhead_p50": {
+        "point_ms": 37.544599999819184,
+        "ci95_low_ms": 37.09173499892131,
+        "ci95_high_ms": 37.89143249932749
+      },
+      "overhead_p99": {
+        "point_ms": -4.035952000631397,
+        "ci95_low_ms": -23.479466951507682,
+        "ci95_high_ms": 15.920270999132404
+      },
+      "ttfb_overhead_p50": {
+        "point_ms": 7.700199999817414,
+        "ci95_low_ms": 7.213987501108932,
+        "ci95_high_ms": 8.012517500401373
+      },
+      "ttfb_overhead_p99": {
+        "point_ms": -35.98356799957402,
+        "ci95_low_ms": -56.30444880042069,
+        "ci95_high_ms": -16.260727099912334
+      }
+    }
+  ],
+  "throughput": [
+    {
+      "arm": "direct",
+      "concurrency": 64,
+      "load_processes": 4,
+      "duration_s": 30.009380699999383,
+      "completed": 140083,
+      "errors": 0,
+      "rps": 4667.973704635727,
+      "p50_ms": 5.7773000007728115,
+      "p99_ms": 79.78222600002478
+    },
+    {
+      "arm": "gateway",
+      "concurrency": 64,
+      "load_processes": 4,
+      "duration_s": 30.05044420000013,
+      "completed": 21816,
+      "errors": 0,
+      "rps": 725.9792851913952,
+      "p50_ms": 67.41189999956987,
+      "p99_ms": 327.13354499919615
+    }
+  ],
+  "concurrent_streams": {
+    "arm": "gateway",
+    "streams": 500,
+    "completed_ok": 377,
+    "errors": 123,
+    "ttfb_p50_ms": 864.4944000006944,
+    "ttfb_p99_ms": 1777.5311840004724,
+    "duration_p50_ms": 6551.756700000624,
+    "duration_max_ms": 7702.006499999698,
+    "gateway_peak_working_set_bytes": 180375552
+  },
+  "verdicts": {
+    "NF-1": true,
+    "NF-3_non_streaming": true,
+    "NF-3_streams": false
+  }
+}

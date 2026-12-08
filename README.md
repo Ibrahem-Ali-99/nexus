@@ -29,6 +29,15 @@ concurrency 64 with 0 errors (target ≥ 300); 500/500 concurrent streams comple
 overhead grows with the number of chunks (p50 +14.8 ms for a 256-token stream at concurrency 1)
 and is the first optimisation target.
 
+**M1 hardening, streaming before/after** (MEASURED, same host and pinning, pre-registered
+[protocol](benchmarks/protocols/m1h_streaming.md); [baseline](benchmarks/results/m1h-streaming-20261208T120537Z-9dea5275/),
+[candidate](benchmarks/results/m1h-streaming-20261208T123434Z-9dea5275/), comparison in the candidate's `comparison.json`): streaming overhead p50 at
+concurrency 1 fell from 10.24 to 1.84 ms for a large stream (Δ −8.40 ms, 95 % CI
+[−8.50, −8.29]; primary cell), and at concurrency 16 from 193.98 to 47.94 ms; no cell
+regressed. The 500-concurrent-stream check completed 377/500 in the baseline and 500/500 in the
+candidate, but that count is confounded by a documented mock-server stall (protocol) and is not
+claimed as an improvement.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) ≥ 0.9 (installs the pinned Python 3.12 automatically)

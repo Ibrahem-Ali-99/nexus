@@ -1,0 +1,190 @@
+# HELP nexus_requests_total Chat requests by outcome
+# TYPE nexus_requests_total counter
+nexus_requests_total{model="bench/run-20261208T123434Z-100085/echo",status="ok",stream="false"} 50677.0
+nexus_requests_total{model="bench/run-20261208T123434Z-100085/echo",status="ok",stream="true"} 13187.0
+nexus_requests_total{model="bench/run-20261208T123434Z-100085/echo",status="cancelled",stream="true"} 13.0
+nexus_requests_total{model="bench/run-20261208T123434Z-100085/echo",status="cancelled",stream="false"} 14.0
+nexus_requests_total{model="bench/run-20261208T123434Z-100085/stream-tpot50",status="ok",stream="true"} 500.0
+# HELP nexus_requests_created Chat requests by outcome
+# TYPE nexus_requests_created gauge
+nexus_requests_created{model="bench/run-20261208T123434Z-100085/echo",status="ok",stream="false"} 1.796733277362692e+09
+nexus_requests_created{model="bench/run-20261208T123434Z-100085/echo",status="ok",stream="true"} 1.7967333421671917e+09
+nexus_requests_created{model="bench/run-20261208T123434Z-100085/echo",status="cancelled",stream="true"} 1.7967338112224076e+09
+nexus_requests_created{model="bench/run-20261208T123434Z-100085/echo",status="cancelled",stream="false"} 1.7967348370111935e+09
+nexus_requests_created{model="bench/run-20261208T123434Z-100085/stream-tpot50",status="ok",stream="true"} 1.7967348734643068e+09
+# HELP nexus_gateway_overhead_seconds Time spent in the gateway outside upstream calls
+# TYPE nexus_gateway_overhead_seconds histogram
+nexus_gateway_overhead_seconds_bucket{le="0.0005",stream="false"} 6920.0
+nexus_gateway_overhead_seconds_bucket{le="0.001",stream="false"} 31775.0
+nexus_gateway_overhead_seconds_bucket{le="0.002",stream="false"} 49787.0
+nexus_gateway_overhead_seconds_bucket{le="0.003",stream="false"} 50452.0
+nexus_gateway_overhead_seconds_bucket{le="0.005",stream="false"} 50486.0
+nexus_gateway_overhead_seconds_bucket{le="0.0075",stream="false"} 50489.0
+nexus_gateway_overhead_seconds_bucket{le="0.01",stream="false"} 50490.0
+nexus_gateway_overhead_seconds_bucket{le="0.015",stream="false"} 50538.0
+nexus_gateway_overhead_seconds_bucket{le="0.02",stream="false"} 50571.0
+nexus_gateway_overhead_seconds_bucket{le="0.03",stream="false"} 50577.0
+nexus_gateway_overhead_seconds_bucket{le="0.05",stream="false"} 50669.0
+nexus_gateway_overhead_seconds_bucket{le="0.1",stream="false"} 50687.0
+nexus_gateway_overhead_seconds_bucket{le="0.25",stream="false"} 50691.0
+nexus_gateway_overhead_seconds_bucket{le="0.5",stream="false"} 50691.0
+nexus_gateway_overhead_seconds_bucket{le="1.0",stream="false"} 50691.0
+nexus_gateway_overhead_seconds_bucket{le="+Inf",stream="false"} 50691.0
+nexus_gateway_overhead_seconds_count{stream="false"} 50691.0
+nexus_gateway_overhead_seconds_sum{stream="false"} 52.34795140027563
+nexus_gateway_overhead_seconds_bucket{le="0.0005",stream="true"} 3041.0
+nexus_gateway_overhead_seconds_bucket{le="0.001",stream="true"} 6582.0
+nexus_gateway_overhead_seconds_bucket{le="0.002",stream="true"} 6607.0
+nexus_gateway_overhead_seconds_bucket{le="0.003",stream="true"} 6636.0
+nexus_gateway_overhead_seconds_bucket{le="0.005",stream="true"} 6780.0
+nexus_gateway_overhead_seconds_bucket{le="0.0075",stream="true"} 8384.0
+nexus_gateway_overhead_seconds_bucket{le="0.01",stream="true"} 9900.0
+nexus_gateway_overhead_seconds_bucket{le="0.015",stream="true"} 12521.0
+nexus_gateway_overhead_seconds_bucket{le="0.02",stream="true"} 12925.0
+nexus_gateway_overhead_seconds_bucket{le="0.03",stream="true"} 12959.0
+nexus_gateway_overhead_seconds_bucket{le="0.05",stream="true"} 13055.0
+nexus_gateway_overhead_seconds_bucket{le="0.1",stream="true"} 13463.0
+nexus_gateway_overhead_seconds_bucket{le="0.25",stream="true"} 13687.0
+nexus_gateway_overhead_seconds_bucket{le="0.5",stream="true"} 13687.0
+nexus_gateway_overhead_seconds_bucket{le="1.0",stream="true"} 13687.0
+nexus_gateway_overhead_seconds_bucket{le="+Inf",stream="true"} 13700.0
+nexus_gateway_overhead_seconds_count{stream="true"} 13700.0
+nexus_gateway_overhead_seconds_sum{stream="true"} 909.301202499606
+# HELP nexus_gateway_overhead_seconds_created Time spent in the gateway outside upstream calls
+# TYPE nexus_gateway_overhead_seconds_created gauge
+nexus_gateway_overhead_seconds_created{stream="false"} 1.796733277362692e+09
+nexus_gateway_overhead_seconds_created{stream="true"} 1.7967333421671917e+09
+# HELP nexus_request_duration_seconds End-to-end request duration
+# TYPE nexus_request_duration_seconds histogram
+nexus_request_duration_seconds_bucket{le="0.005",stream="false"} 2320.0
+nexus_request_duration_seconds_bucket{le="0.01",stream="false"} 14018.0
+nexus_request_duration_seconds_bucket{le="0.025",stream="false"} 30603.0
+nexus_request_duration_seconds_bucket{le="0.05",stream="false"} 39496.0
+nexus_request_duration_seconds_bucket{le="0.1",stream="false"} 46872.0
+nexus_request_duration_seconds_bucket{le="0.25",stream="false"} 50420.0
+nexus_request_duration_seconds_bucket{le="0.5",stream="false"} 50635.0
+nexus_request_duration_seconds_bucket{le="1.0",stream="false"} 50668.0
+nexus_request_duration_seconds_bucket{le="2.5",stream="false"} 50670.0
+nexus_request_duration_seconds_bucket{le="5.0",stream="false"} 50673.0
+nexus_request_duration_seconds_bucket{le="10.0",stream="false"} 50673.0
+nexus_request_duration_seconds_bucket{le="30.0",stream="false"} 50673.0
+nexus_request_duration_seconds_bucket{le="60.0",stream="false"} 50689.0
+nexus_request_duration_seconds_bucket{le="120.0",stream="false"} 50691.0
+nexus_request_duration_seconds_bucket{le="300.0",stream="false"} 50691.0
+nexus_request_duration_seconds_bucket{le="+Inf",stream="false"} 50691.0
+nexus_request_duration_seconds_count{stream="false"} 50691.0
+nexus_request_duration_seconds_sum{stream="false"} 2875.4683199002175
+nexus_request_duration_seconds_bucket{le="0.005",stream="true"} 4675.0
+nexus_request_duration_seconds_bucket{le="0.01",stream="true"} 6613.0
+nexus_request_duration_seconds_bucket{le="0.025",stream="true"} 6900.0
+nexus_request_duration_seconds_bucket{le="0.05",stream="true"} 10387.0
+nexus_request_duration_seconds_bucket{le="0.1",stream="true"} 13092.0
+nexus_request_duration_seconds_bucket{le="0.25",stream="true"} 13186.0
+nexus_request_duration_seconds_bucket{le="0.5",stream="true"} 13187.0
+nexus_request_duration_seconds_bucket{le="1.0",stream="true"} 13187.0
+nexus_request_duration_seconds_bucket{le="2.5",stream="true"} 13187.0
+nexus_request_duration_seconds_bucket{le="5.0",stream="true"} 13187.0
+nexus_request_duration_seconds_bucket{le="10.0",stream="true"} 13687.0
+nexus_request_duration_seconds_bucket{le="30.0",stream="true"} 13687.0
+nexus_request_duration_seconds_bucket{le="60.0",stream="true"} 13690.0
+nexus_request_duration_seconds_bucket{le="120.0",stream="true"} 13700.0
+nexus_request_duration_seconds_bucket{le="300.0",stream="true"} 13700.0
+nexus_request_duration_seconds_bucket{le="+Inf",stream="true"} 13700.0
+nexus_request_duration_seconds_count{stream="true"} 13700.0
+nexus_request_duration_seconds_sum{stream="true"} 4343.320081199878
+# HELP nexus_request_duration_seconds_created End-to-end request duration
+# TYPE nexus_request_duration_seconds_created gauge
+nexus_request_duration_seconds_created{stream="false"} 1.796733277362692e+09
+nexus_request_duration_seconds_created{stream="true"} 1.7967333421671917e+09
+# HELP nexus_time_to_first_token_seconds Time from request arrival to the first content chunk
+# TYPE nexus_time_to_first_token_seconds histogram
+nexus_time_to_first_token_seconds_bucket{le="0.005",model="bench/run-20261208T123434Z-100085/echo"} 6598.0
+nexus_time_to_first_token_seconds_bucket{le="0.01",model="bench/run-20261208T123434Z-100085/echo"} 6639.0
+nexus_time_to_first_token_seconds_bucket{le="0.025",model="bench/run-20261208T123434Z-100085/echo"} 7635.0
+nexus_time_to_first_token_seconds_bucket{le="0.05",model="bench/run-20261208T123434Z-100085/echo"} 12318.0
+nexus_time_to_first_token_seconds_bucket{le="0.1",model="bench/run-20261208T123434Z-100085/echo"} 13135.0
+nexus_time_to_first_token_seconds_bucket{le="0.25",model="bench/run-20261208T123434Z-100085/echo"} 13186.0
+nexus_time_to_first_token_seconds_bucket{le="0.5",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="1.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="2.5",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="5.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="10.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="30.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="60.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="120.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="300.0",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_bucket{le="+Inf",model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_count{model="bench/run-20261208T123434Z-100085/echo"} 13187.0
+nexus_time_to_first_token_seconds_sum{model="bench/run-20261208T123434Z-100085/echo"} 262.7308664000193
+nexus_time_to_first_token_seconds_bucket{le="0.005",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.01",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.025",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.05",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.1",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.0
+nexus_time_to_first_token_seconds_bucket{le="0.25",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 92.0
+nexus_time_to_first_token_seconds_bucket{le="0.5",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 266.0
+nexus_time_to_first_token_seconds_bucket{le="1.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 460.0
+nexus_time_to_first_token_seconds_bucket{le="2.5",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="5.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="10.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="30.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="60.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="120.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="300.0",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_bucket{le="+Inf",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_count{model="bench/run-20261208T123434Z-100085/stream-tpot50"} 500.0
+nexus_time_to_first_token_seconds_sum{model="bench/run-20261208T123434Z-100085/stream-tpot50"} 270.25749149998956
+# HELP nexus_time_to_first_token_seconds_created Time from request arrival to the first content chunk
+# TYPE nexus_time_to_first_token_seconds_created gauge
+nexus_time_to_first_token_seconds_created{model="bench/run-20261208T123434Z-100085/echo"} 1.7967333421661916e+09
+nexus_time_to_first_token_seconds_created{model="bench/run-20261208T123434Z-100085/stream-tpot50"} 1.7967348678104985e+09
+# HELP nexus_tokens_total Tokens by direction
+# TYPE nexus_tokens_total counter
+nexus_tokens_total{direction="input",model="bench/run-20261208T123434Z-100085/echo"} 8.195455e+07
+nexus_tokens_total{direction="output",model="bench/run-20261208T123434Z-100085/echo"} 2.568736e+06
+nexus_tokens_total{direction="input",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 1000.0
+nexus_tokens_total{direction="output",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 50000.0
+# HELP nexus_tokens_created Tokens by direction
+# TYPE nexus_tokens_created gauge
+nexus_tokens_created{direction="input",model="bench/run-20261208T123434Z-100085/echo"} 1.796733277362692e+09
+nexus_tokens_created{direction="output",model="bench/run-20261208T123434Z-100085/echo"} 1.796733277362692e+09
+nexus_tokens_created{direction="input",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 1.7967348734643068e+09
+nexus_tokens_created{direction="output",model="bench/run-20261208T123434Z-100085/stream-tpot50"} 1.7967348734643068e+09
+# HELP nexus_cost_usd_total Billed cost in USD
+# TYPE nexus_cost_usd_total counter
+nexus_cost_usd_total{model="bench/run-20261208T123434Z-100085/echo"} 87.09202200030496
+nexus_cost_usd_total{model="bench/run-20261208T123434Z-100085/stream-tpot50"} 0.10099999999999903
+# HELP nexus_cost_usd_created Billed cost in USD
+# TYPE nexus_cost_usd_created gauge
+nexus_cost_usd_created{model="bench/run-20261208T123434Z-100085/echo"} 1.796733277362692e+09
+nexus_cost_usd_created{model="bench/run-20261208T123434Z-100085/stream-tpot50"} 1.7967348734643068e+09
+# HELP nexus_in_flight_requests Requests in progress
+# TYPE nexus_in_flight_requests gauge
+nexus_in_flight_requests 0.0
+# HELP nexus_ledger_spilled_records_total Usage records spilled to local disk
+# TYPE nexus_ledger_spilled_records_total counter
+nexus_ledger_spilled_records_total 0.0
+# HELP nexus_ledger_spilled_records_created Usage records spilled to local disk
+# TYPE nexus_ledger_spilled_records_created gauge
+nexus_ledger_spilled_records_created 1.7967332765695415e+09
+# HELP nexus_ledger_dead_lettered_records_total Usage records the database rejected, kept in the dead-letter directory
+# TYPE nexus_ledger_dead_lettered_records_total counter
+nexus_ledger_dead_lettered_records_total 0.0
+# HELP nexus_ledger_dead_lettered_records_created Usage records the database rejected, kept in the dead-letter directory
+# TYPE nexus_ledger_dead_lettered_records_created gauge
+nexus_ledger_dead_lettered_records_created 1.7967332765695415e+09
+# HELP nexus_ledger_lost_records_total Usage records that could be neither written nor spilled to disk
+# TYPE nexus_ledger_lost_records_total counter
+nexus_ledger_lost_records_total 0.0
+# HELP nexus_ledger_lost_records_created Usage records that could be neither written nor spilled to disk
+# TYPE nexus_ledger_lost_records_created gauge
+nexus_ledger_lost_records_created 1.7967332765695415e+09
+# HELP nexus_ledger_queue_depth Usage records waiting to be written
+# TYPE nexus_ledger_queue_depth gauge
+nexus_ledger_queue_depth 0.0
+# HELP nexus_routing_decisions_total Routing decisions
+# TYPE nexus_routing_decisions_total counter
+nexus_routing_decisions_total{reason="concrete_alias",strategy="static"} 64391.0
+# HELP nexus_routing_decisions_created Routing decisions
+# TYPE nexus_routing_decisions_created gauge
+nexus_routing_decisions_created{reason="concrete_alias",strategy="static"} 1.7967332773589933e+09

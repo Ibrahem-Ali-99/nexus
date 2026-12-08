@@ -150,3 +150,26 @@ The gateway arm now uses a harness-owned alias whose deployment is identical to 
 the run's mock port; the streaming alias likewise. Both arms of the pair use the same harness,
 so the before/after comparison is unaffected. A shortened end-to-end smoke test of both arms
 (throughput, streaming, comparison and cleanup) passed before the full pair was started.
+
+## Result (MEASURED, 2026-12-08)
+
+Baseline `benchmarks/results/m1h-streaming-20261208T120537Z-9dea5275/` (gateway source at M1 commit 2bbdafa, harness at 9dea527), candidate `benchmarks/results/m1h-streaming-20261208T123434Z-9dea5275/`;
+both on the same host with the same harness. Overhead p50 (ms), 95 % bootstrap CI of the delta:
+
+| Cell | Baseline | Candidate | Δ [95 % CI] |
+|---|---|---|---|
+| c=1 small, non-streaming | 1.28 | 1.00 | −0.28 [−0.30, −0.25] |
+| c=1 small stream | 2.50 | 1.75 | −0.75 [−0.77, −0.73] |
+| c=1 medium stream | 6.82 | 1.77 | −5.06 [−5.13, −4.99] |
+| **c=1 large stream (primary)** | **10.24** | **1.84** | **−8.40 [−8.50, −8.29]** |
+| c=16 small stream | 37.54 | 19.96 | −17.58 [−18.88, −16.57] |
+| c=16 medium stream | 102.05 | 35.96 | −66.10 [−67.66, −64.61] |
+| c=16 large stream | 193.98 | 47.94 | −146.05 [−148.63, −143.05] |
+
+Improvement claimed on the primary cell under the pre-registered rule; no regressions. NF-1 and
+NF-3 (non-streaming) pass in both arms. NF-3 (500 concurrent streams): baseline 377/500
+(122 incomplete streams, 28 header timeouts, 1 connect timeout, 1 upstream 503), candidate
+500/500. As recorded above before the run, this count is confounded by the mock stall anomaly,
+so the baseline failure and the candidate pass are reported but not attributed to the change.
+The baseline's c=1 large-stream p50 (10.24 ms) is lower than M1's 14.8 ms for a 256-token
+stream; the runs differ in harness and alias set-up, so only within-pair deltas are compared.
