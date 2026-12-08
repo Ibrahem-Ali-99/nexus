@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     # Partition maintenance and usage retention (13 months is a TARGET default, U-18).
     partition_months_ahead: int = Field(default=12, ge=1, le=60)
     usage_retention_months: int = Field(default=13, ge=1)
+    reservation_retention_days: int = Field(default=90, ge=35)
     # M4 reliability and budgets (RL-1..RL-6, AC-2, AC-3). Timeouts: time to the upstream's
     # response head (streams) and total request time; the output cap is injected upstream when
     # the client sets none, and bounds the reserved worst case.

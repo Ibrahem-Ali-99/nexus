@@ -291,7 +291,7 @@ async def test_auth_lookup_returns_only_the_principal(
         "api_key_id", "tenant_id", "project_id", "hash", "pepper_id", "key_floor",
         "tenant_floor", "allowed_regions", "allowed_models", "expires_at", "revoked_at",
         "tenant_allowed_models", "tenant_rpm", "tenant_tpm", "tenant_concurrency",
-        "key_rpm", "key_tpm", "key_concurrency",
+        "key_rpm", "key_tpm", "key_concurrency", "rate_limit_mode",
     }  # fmt: skip
 
 

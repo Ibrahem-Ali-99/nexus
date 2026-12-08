@@ -30,6 +30,7 @@ class Principal:
     tenant_allowed_models: tuple[str, ...] = ()  # the tenant's allow-list (M3a)
     tenant_limits: Limits = field(default_factory=Limits)  # M4 rate/concurrency limits (AC-2)
     key_limits: Limits = field(default_factory=Limits)
+    strict_limits: bool = False  # RL-6 opt-out: refuse while the shared limiter is down
 
 
 KeyLookup = Callable[[str], Awaitable[KeyRecord | None]]
@@ -97,6 +98,7 @@ class Authenticator:
             tenant_allowed_models=record.tenant_allowed_models,
             tenant_limits=Limits(*record.tenant_limits),
             key_limits=Limits(*record.key_limits),
+            strict_limits=record.strict_limits,
         )
         if self._ttl > 0:
             self._cache[cache_key] = (now + self._ttl, principal, record.expires_at)

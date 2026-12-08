@@ -20,7 +20,7 @@ __all__ = ["Deployment", "Price", "Registry"]
 REGISTRY_QUERY = """
 SELECT d.id, d.alias, d.provider, d.upstream_model, d.endpoint, d.api_key_env, d.privacy_tier,
        d.region, d.context_window, d.max_output_tokens, d.capabilities,
-       d.allow_private_network, d.enabled,
+       d.allow_private_network, d.enabled, d.max_concurrency, d.tokens_per_minute,
        p.input_per_mtok, p.output_per_mtok, p.reasoning_per_mtok
 FROM nexus.model_deployment AS d
 LEFT JOIN LATERAL (
@@ -74,6 +74,8 @@ class Registry:
                 allow_private_network=row["allow_private_network"],
                 enabled=row["enabled"],
                 price=price,
+                max_concurrency=row["max_concurrency"],
+                tokens_per_minute=row["tokens_per_minute"],
             )
         self._cache[tenant_id] = (now + self._ttl, by_alias)
         return by_alias

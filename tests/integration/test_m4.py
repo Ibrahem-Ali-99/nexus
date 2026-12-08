@@ -11,7 +11,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import asyncpg
@@ -403,3 +403,90 @@ async def test_tenant_transaction_refuses_a_non_uuid_tenant(database: Database) 
     with pytest.raises(AttributeError):
         async with database.tenant_transaction("x'; DROP TABLE nexus.tenant; --"):  # type: ignore[arg-type]
             pass
+
+
+async def test_retention_purges_only_old_settled_reservations(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    """Reservation-table retention: settled rows of long-past periods go; open rows, recent
+    rows and anything under the minimum retention stay."""
+    ledger = await _ledger(database)
+    await ledger.set_budget(
+        tenants.a, limit_usd=Decimal(10), mode=BudgetMode.HARD, ratio=Decimal(1)
+    )
+    kept_open = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.1"))
+    recent = await ledger.reserve(tenants.a, uuid.uuid4(), 1, DEPLOYMENT, Decimal("0.1"))
+    await ledger.settle(recent, Decimal("0.05"))
+    old_period = date(2025, 1, 1)
+    await owner.execute(
+        "INSERT INTO nexus.budget (tenant_id, period_start, limit_usd, mode) "
+        "VALUES ($1, $2, 1, 'hard')",
+        tenants.a,
+        old_period,
+    )
+    old_ids = [uuid.uuid4(), uuid.uuid4()]
+    for i, request_id in enumerate(old_ids):
+        await owner.execute(
+            "INSERT INTO nexus.budget_reservation (tenant_id, request_id, attempt, period_start, "
+            "deployment_id, amount, state, settled_amount, settled_by, lease_expires_at) "
+            "VALUES ($1, $2, 1, $3, $4, 0.1, $5, $6, $7, now())",
+            tenants.a,
+            request_id,
+            old_period,
+            DEPLOYMENT,
+            "settled" if i == 0 else "reserved",
+            Decimal("0.1") if i == 0 else None,
+            "request" if i == 0 else None,
+        )
+    with pytest.raises(asyncpg.RaiseError):
+        await owner.fetchval("SELECT nexus.purge_settled_reservations(7, 100)")
+    removed = await owner.fetchval("SELECT nexus.purge_settled_reservations(90, 100)")
+    assert removed == 1
+    left = {
+        r["request_id"]
+        for r in await owner.fetch(
+            "SELECT request_id FROM nexus.budget_reservation WHERE tenant_id = $1", tenants.a
+        )
+    }
+    assert left == {kept_open.request_id, recent.request_id, old_ids[1]}
+
+
+async def test_deployment_capacity_is_shared_across_replicas(valkey: object) -> None:
+    """AC-2: a deployment's concurrency limit holds across gateway replicas (one Valkey)."""
+    assert REDIS_URL
+    clients = [redis_asyncio.from_url(REDIS_URL) for _ in range(2)]
+    try:
+        limiters = [RateLimiter(c, replicas=2, lease_seconds=60) for c in clients]
+        scope = [Scope("deployment", str(uuid.uuid4()), Limits(max_concurrency=3))]
+        admissions = [await limiters[i % 2].admit(scope, tokens=10) for i in range(5)]
+        assert [a.allowed for a in admissions] == [True, True, True, False, False]
+        assert admissions[3].kind is LimitKind.CONCURRENCY
+        await limiters[1].release(admissions[0].slot)
+        assert (await limiters[0].admit(scope, tokens=10)).allowed
+    finally:
+        for c in clients:
+            await c.aclose()
+
+
+async def test_strict_rate_limit_mode_reaches_the_principal(
+    owner: asyncpg.Connection, database: Database, tenants: Tenants
+) -> None:
+    await owner.execute(
+        "UPDATE nexus.tenant SET rate_limit_mode = 'strict' WHERE id = $1", tenants.a
+    )
+    prefix = f"test{uuid.uuid4().hex[:12]}"
+    await owner.execute(
+        "INSERT INTO nexus.api_key (id, tenant_id, prefix, hash, pepper_id) "
+        "VALUES ($1, $2, $3, $4, 1)",
+        uuid.uuid4(),
+        tenants.a,
+        prefix,
+        b"\0" * 32,
+    )
+    record = await database.auth_lookup(prefix)
+    assert record is not None
+    assert record.strict_limits
+    with pytest.raises(asyncpg.CheckViolationError):
+        await owner.execute(
+            "UPDATE nexus.tenant SET rate_limit_mode = 'off' WHERE id = $1", tenants.a
+        )

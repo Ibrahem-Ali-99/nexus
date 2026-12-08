@@ -35,7 +35,7 @@ from nexus.metering.budget import (
 )
 from nexus.metering.cost import cost_usd, estimate_text_tokens, message_characters
 from nexus.metering.ledger import DecisionRecord, UsageRecord
-from nexus.metering.limits import LimitKind, RateLimiter, Scope, Slot
+from nexus.metering.limits import LimitKind, Limits, RateLimiter, Scope, Slot
 from nexus.pipeline import errors
 from nexus.pipeline.drain import Drain
 from nexus.pipeline.errors import GatewayError
@@ -135,6 +135,7 @@ class Prepared:
     attempt: int = 0
     reservation: Reservation | None = None
     slot: Slot | None = None
+    deployment_slot: Slot | None = None  # AC-2 per-deployment concurrency, held to the end
 
 
 _T = TypeVar("_T")
@@ -389,9 +390,12 @@ class ChatPipeline:
                 Scope("key", f"{tenant}:{principal.api_key_id}", principal.key_limits),
             ],
             tokens=tokens,
+            strict=principal.strict_limits,
         )
         if not admission.allowed:
             self._metrics.limited.labels(admission.scope or "", str(admission.kind)).inc()
+            if admission.kind is LimitKind.UNAVAILABLE:
+                raise errors.service_unavailable()  # strict tenant, shared limiter down
             if admission.kind is LimitKind.TOO_LARGE:
                 raise errors.request_exceeds_token_limit()  # waiting would never help
             raise errors.limit_exceeded(admission.retry_after)
@@ -413,12 +417,37 @@ class ChatPipeline:
         return task
 
     async def _close_request(
-        self, reservation: Reservation | None, cost: Decimal, slot: Slot | None
+        self, reservation: Reservation | None, cost: Decimal, *slots: Slot | None
     ) -> None:
         try:
             await self._settle(reservation, cost)
         finally:
-            await self._release(slot)
+            for slot in slots:
+                await self._release(slot)
+
+    async def _admit_deployment(
+        self, prepared: Prepared, deployment: Deployment
+    ) -> tuple[bool, Slot | None]:
+        """AC-2 per-deployment capacity, shared by every tenant and replica. A deployment at
+        capacity is skipped like one with exhausted quota: the next eligible candidate is
+        tried, and only the request's own constraints decide what is eligible."""
+        if self._limiter is None or (
+            deployment.max_concurrency is None and deployment.tokens_per_minute is None
+        ):
+            return True, None
+        choices = prepared.request.upstream_body.get("n")
+        n = choices if isinstance(choices, int) and choices > 1 else 1
+        tokens = estimate_text_tokens(prepared.input_characters) + n * self._output_tokens(
+            prepared, deployment
+        )
+        limits = Limits(None, deployment.tokens_per_minute, deployment.max_concurrency)
+        admission = await self._limiter.admit(
+            [Scope("deployment", str(deployment.id), limits)], tokens=tokens
+        )
+        if not admission.allowed:
+            self._metrics.limited.labels("deployment", str(admission.kind)).inc()
+            return False, None
+        return True, admission.slot
 
     async def aclose(self) -> None:
         """Wait for pending settlements and releases (graceful shutdown)."""
@@ -560,6 +589,7 @@ class ChatPipeline:
             record.append({"model": alias, "outcome": availability.value})
             return None
         verdict = False  # True once the breaker has been told how this deployment did
+        held: Slot | None = None  # this deployment's capacity slot until it succeeds
         try:
             try:
                 permit = (
@@ -570,6 +600,10 @@ class ChatPipeline:
             except GatewayError as error:
                 record.append({"model": alias, "outcome": "unavailable"})
                 chain.last_gateway = error
+                return None
+            admitted, held = await self._admit_deployment(prepared, deployment)
+            if not admitted:
+                record.append({"model": alias, "outcome": "deployment_limited"})
                 return None
             body = self._upstream_body(prepared, deployment)
             tries = 0
@@ -602,6 +636,7 @@ class ChatPipeline:
                     record.append({"model": alias, "outcome": "ok"})
                     if position or tries:
                         self._metrics.recovered.labels("fallback" if position else "retry").inc()
+                    prepared.deployment_slot, held = held, None
                     return _Value(result)
                 # No response reached the client. Providers do not bill failure responses; a
                 # timeout may have been billed, so it keeps its reserved amount (conservative).
@@ -647,6 +682,8 @@ class ChatPipeline:
                 await asyncio.sleep(wait)  # a short retry-after has expired by now
                 verdict = False
         finally:
+            if held is not None:  # moving on (or cancelled): free this deployment's slot
+                self._spawn(self._release(held))
             if not verdict:
                 # Budget refusal, permit refusal, ledger outage, cancellation or a defect:
                 # no verdict for the breaker, so a claimed half-open probe must be freed.
@@ -946,14 +983,26 @@ class ChatPipeline:
         )
         reservation, prepared.reservation = prepared.reservation, None
         slot, prepared.slot = prepared.slot, None
-        if reservation is not None or slot is not None:
+        deployment_slot, prepared.deployment_slot = prepared.deployment_slot, None
+        if reservation is not None or slot is not None or deployment_slot is not None:
             # Without provider usage (cancel, mid-stream failure) the provider may still bill
             # the whole completion, so the budget is charged the reserved worst case; the usage
             # record keeps the GW-9 estimate (ADR-022).
             charge = cost
             if reservation is not None and usage.estimated:
                 charge = max(cost, reservation.amount)
-            self._spawn(self._close_request(reservation, charge, slot))
+            elif reservation is not None and cost > reservation.amount:
+                # The provider billed more than the worst case the gateway sent it (it ignored
+                # max_tokens, or its usage disagrees with the price sheet). The full cost is
+                # still settled as spend, so the next reservation sees it (ADR-022 addendum).
+                self._metrics.budget.labels("overrun").inc()
+                log.warning(
+                    "provider usage exceeded the reserved worst case",
+                    extra={"nexus": {"request_id": str(prepared.request_id),
+                                     "model": prepared.deployment.alias,
+                                     "excess_usd": str(cost - reservation.amount)}},
+                )  # fmt: skip
+            self._spawn(self._close_request(reservation, charge, slot, deployment_slot))
         latency = time.perf_counter() - prepared.started
         overhead = max(latency - outcome.upstream_seconds - outcome.client_seconds, 0.0)
         alias = prepared.deployment.alias

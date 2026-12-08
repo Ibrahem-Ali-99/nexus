@@ -23,7 +23,11 @@ log = logging.getLogger("nexus.store.maintain")
 
 
 async def maintain(
-    owner_dsn: str, *, months_ahead: int, retention_months: int
+    owner_dsn: str,
+    *,
+    months_ahead: int,
+    retention_months: int,
+    reservation_retention_days: int = 90,
 ) -> list[tuple[str, str]]:
     connection = await asyncpg.connect(owner_dsn)
     try:
@@ -32,9 +36,15 @@ async def maintain(
             months_ahead,
             retention_months,
         )
+        actions = [(row["action"], row["partition_name"]) for row in rows]
+        # Settled budget reservations past retention, in batches (migration 0005).
+        while removed := await connection.fetchval(
+            "SELECT nexus.purge_settled_reservations($1, 10000)", reservation_retention_days
+        ):
+            actions.append(("purged_reservations", str(removed)))
     finally:
         await connection.close()
-    return [(row["action"], row["partition_name"]) for row in rows]
+    return actions
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,6 +52,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--months-ahead", type=int, default=settings.partition_months_ahead)
     parser.add_argument("--retention-months", type=int, default=settings.usage_retention_months)
+    parser.add_argument(
+        "--reservation-retention-days",
+        type=int,
+        default=settings.reservation_retention_days,
+        help="keep settled budget reservations this many days after their period (min 35)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if settings.owner_database_url is None:
@@ -52,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             settings.owner_database_url.get_secret_value(),
             months_ahead=args.months_ahead,
             retention_months=args.retention_months,
+            reservation_retention_days=args.reservation_retention_days,
         )
     )
     for action, name in actions:

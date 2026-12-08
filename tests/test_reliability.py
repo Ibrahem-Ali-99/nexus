@@ -875,3 +875,73 @@ async def test_an_unpriced_deployment_fails_closed_under_a_budget() -> None:
     assert not h.adapter.calls
     assert ledger.amounts == []
     await h.pipeline.aclose()
+
+
+# --- M4 hardening: per-deployment capacity, strict limits, overruns -----------------------
+
+
+async def test_a_deployment_at_capacity_is_skipped_for_the_next_eligible_candidate() -> None:
+    limiter = RateLimiter(None, replicas=1, lease_seconds=60)
+    h = _harness(
+        [_deployment("a", max_concurrency=1), _deployment("b"), _deployment("c")], limiter=limiter
+    )
+    h.routes.put("r", ROUTE)
+    h.adapter.scripts["a"] = [0.05]
+    first = asyncio.create_task(h.complete("r"))
+    for _ in range(100):
+        if h.adapter.calls:
+            break
+        await asyncio.sleep(0.005)
+    second = await h.complete("r")
+    assert second.headers["x-nexus-model"] == "b"
+    assert h.metrics.limited.labels("deployment", "concurrency")._value.get() == 1
+    await first
+    await h.pipeline.aclose()
+    third = await h.complete("r")  # a's slot came back when the first finished
+    assert third.headers["x-nexus-model"] == "a"
+    await h.pipeline.aclose()
+
+
+async def test_a_deployment_whose_capacity_is_exhausted_everywhere_is_unavailable() -> None:
+    limiter = RateLimiter(None, replicas=1, lease_seconds=60)
+    h = _harness([_deployment("a", tokens_per_minute=10)], limiter=limiter)
+    with pytest.raises(GatewayError) as raised:
+        await h.complete("a")  # needs more than 10 tokens: never admitted
+    assert raised.value.status in {422, 503}
+    assert not h.adapter.calls
+    await h.pipeline.aclose()
+
+
+async def test_strict_tenants_are_refused_while_the_shared_limiter_is_down() -> None:
+    limiter = RateLimiter(FakeRedis(), replicas=2, lease_seconds=60)  # type: ignore[arg-type]
+    base = _harness([]).principal
+    strict = dataclasses.replace(
+        base, tenant_limits=Limits(requests_per_minute=100), strict_limits=True
+    )
+    h = _harness([_deployment("a")], limiter=limiter, principal=strict)
+    with pytest.raises(GatewayError) as raised:
+        await h.complete("a")
+    assert (raised.value.status, raised.value.code) == (503, "service_unavailable")
+    assert not h.adapter.calls
+    lenient = dataclasses.replace(strict, strict_limits=False)
+    h2 = _harness([_deployment("a")], limiter=limiter, principal=lenient)
+    await h2.complete("a")  # degraded local limits (RL-6)
+    await h2.pipeline.aclose()
+
+
+async def test_usage_beyond_the_reserved_worst_case_is_settled_in_full_and_counted() -> None:
+    """A provider that ignores max_tokens bills more than the reservation: the gateway cannot
+    prevent the upstream cost, but it settles all of it and makes the overrun visible."""
+    ledger = MemoryLedger(limit=Decimal(1))
+    h = _harness([_deployment("a")], ledger=ledger)
+
+    async def generous(permit: EgressPermit, body: dict[str, Any]) -> Completion:
+        completion = await FakeAdapter.complete(h.adapter, permit, body)
+        return dataclasses.replace(completion, usage=Usage(10, 100_000))  # ignored max_tokens
+
+    h.adapter.complete = generous  # type: ignore[method-assign]
+    await h.complete("a", max_tokens=1)
+    await h.pipeline.aclose()
+    ((_attempt, settled),) = ledger.settlements
+    assert settled > ledger.amounts[0]
+    assert h.metrics.budget.labels("overrun")._value.get() == 1

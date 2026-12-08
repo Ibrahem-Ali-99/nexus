@@ -62,6 +62,7 @@ class KeyRecord:
     # M4 rate limits (None = no limit): requests/min, tokens/min, max concurrency.
     tenant_limits: tuple[int | None, int | None, int | None] = (None, None, None)
     key_limits: tuple[int | None, int | None, int | None] = (None, None, None)
+    strict_limits: bool = False  # tenant refuses (503) rather than degrade while Valkey is down
 
 
 class Database:
@@ -135,6 +136,7 @@ class Database:
             tenant_allowed_models=tuple(row["tenant_allowed_models"]),
             tenant_limits=(row["tenant_rpm"], row["tenant_tpm"], row["tenant_concurrency"]),
             key_limits=(row["key_rpm"], row["key_tpm"], row["key_concurrency"]),
+            strict_limits=row["rate_limit_mode"] == "strict",
         )
 
     async def ping(self) -> bool:

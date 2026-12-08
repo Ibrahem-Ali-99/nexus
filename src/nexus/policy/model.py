@@ -33,3 +33,6 @@ class Deployment:
     allow_private_network: bool
     enabled: bool
     price: Price | None
+    # AC-2 per-deployment capacity (shared by all tenants); None = no limit.
+    max_concurrency: int | None = None
+    tokens_per_minute: int | None = None

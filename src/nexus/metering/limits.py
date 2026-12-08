@@ -52,6 +52,7 @@ class LimitKind(StrEnum):
     TOKENS = "tokens"
     CONCURRENCY = "concurrency"
     TOO_LARGE = "too_large"  # one request needs more tokens than the per-minute limit allows
+    UNAVAILABLE = "unavailable"  # strict mode: the shared limiter is unreachable
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,10 @@ class RateLimiter:
         self._redis_down_until = 0.0
         self._on_degraded = on_degraded
 
-    async def admit(self, scopes: list[Scope], *, tokens: int) -> Admission:
+    async def admit(self, scopes: list[Scope], *, tokens: int, strict: bool = False) -> Admission:
+        """Admit against every scope at once. ``strict``: while a configured Valkey is
+        unreachable, refuse instead of falling back to per-replica local limits (RL-6 opt-out
+        for tenants whose limits must hold exactly across replicas)."""
         scopes = [s for s in scopes if not s.limits.empty]
         if not scopes:
             return Admission(True)
@@ -238,6 +242,8 @@ class RateLimiter:
             else:
                 self._recover()
                 return admission
+        if strict and self._redis is not None:
+            return Admission(False, scopes[0].name, LimitKind.UNAVAILABLE, 1.0, degraded=True)
         return self._local.admit(scopes, self._replicas, member, tokens, self._lease)
 
     async def release(self, slot: Slot | None) -> None:
