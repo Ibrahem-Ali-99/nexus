@@ -1,0 +1,478 @@
+{
+  "experiment": "e1-model-comparison",
+  "dataset": "llmrouterbench@bench-release-s3000-seed0",
+  "evaluator": {
+    "name": "precomputed_score",
+    "params": {
+      "threshold": 0.5
+    }
+  },
+  "baseline": "gpt-5",
+  "items": 3000,
+  "seed": 20261208,
+  "resamples": 2000,
+  "level": 0.95,
+  "comparison_level": 0.9875,
+  "multiplicity": "Bonferroni over 4 comparison(s); gates use the adjusted level",
+  "thresholds": {
+    "max_quality_drop": 0.02,
+    "max_cost_increase": 0.1,
+    "max_error_rate": null,
+    "max_p95_latency_ms": null
+  },
+  "arms": {
+    "gpt-5": {
+      "kind": "model",
+      "items": 3000,
+      "quality_mean": 0.5868333333333333,
+      "quality_ci": [
+        0.5728333333333333,
+        0.6010041666666667
+      ],
+      "pass_rate": 0.5916666666666667,
+      "pass_rate_ci": [
+        0.5738289347905245,
+        0.6093253973076765
+      ],
+      "cost_total_usd": 85.34872924999999,
+      "cost_per_item_usd": 0.028449576416666664,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.0012288708038255115
+      ],
+      "latency_ms": null,
+      "models_chosen": {
+        "gpt-5": 3000
+      },
+      "by_family": {
+        "aime": {
+          "items": 16,
+          "quality": 0.9375,
+          "cost_usd": 0.9233
+        },
+        "arenahard": {
+          "items": 184,
+          "quality": 0.6875,
+          "cost_usd": 6.82175375
+        },
+        "gpqa": {
+          "items": 52,
+          "quality": 0.8269230769230769,
+          "cost_usd": 2.0136412500000005
+        },
+        "hle": {
+          "items": 510,
+          "quality": 0.23921568627450981,
+          "cost_usd": 33.884510000000006
+        },
+        "livecodebench": {
+          "items": 243,
+          "quality": 0.8600823045267489,
+          "cost_usd": 11.653593
+        },
+        "livemathbench": {
+          "items": 29,
+          "quality": 0.7586206896551724,
+          "cost_usd": 1.0559150000000002
+        },
+        "mmlupro": {
+          "items": 739,
+          "quality": 0.8768606224627875,
+          "cost_usd": 9.262622499999999
+        },
+        "simpleqa": {
+          "items": 1108,
+          "quality": 0.5045126353790613,
+          "cost_usd": 14.01976375
+        },
+        "swe-bench": {
+          "items": 119,
+          "quality": 0.13445378151260504,
+          "cost_usd": 5.713630000000001
+        }
+      }
+    },
+    "gemini-2.5-pro": {
+      "kind": "model",
+      "items": 3000,
+      "quality_mean": 0.6026666666666667,
+      "quality_ci": [
+        0.588,
+        0.6186708333333334
+      ],
+      "pass_rate": 0.6096666666666667,
+      "pass_rate_ci": [
+        0.5919436533814063,
+        0.6271755094311964
+      ],
+      "cost_total_usd": 178.03185179,
+      "cost_per_item_usd": 0.05934395059666666,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.0012288708038255115
+      ],
+      "latency_ms": null,
+      "models_chosen": {
+        "gemini-2.5-pro": 3000
+      },
+      "by_family": {
+        "aime": {
+          "items": 16,
+          "quality": 0.9375,
+          "cost_usd": 2.345645
+        },
+        "arenahard": {
+          "items": 184,
+          "quality": 0.7445652173913043,
+          "cost_usd": 9.19309625
+        },
+        "gpqa": {
+          "items": 52,
+          "quality": 0.9038461538461539,
+          "cost_usd": 4.1923337499999995
+        },
+        "hle": {
+          "items": 510,
+          "quality": 0.21176470588235294,
+          "cost_usd": 68.5996625
+        },
+        "livecodebench": {
+          "items": 243,
+          "quality": 0.7942386831275721,
+          "cost_usd": 31.8201925
+        },
+        "livemathbench": {
+          "items": 29,
+          "quality": 0.4827586206896552,
+          "cost_usd": 2.95134125
+        },
+        "mmlupro": {
+          "items": 739,
+          "quality": 0.8673883626522327,
+          "cost_usd": 29.8884725
+        },
+        "simpleqa": {
+          "items": 1108,
+          "quality": 0.5478339350180506,
+          "cost_usd": 10.48630625
+        },
+        "swe-bench": {
+          "items": 119,
+          "quality": 0.3865546218487395,
+          "cost_usd": 18.55480179
+        }
+      }
+    },
+    "gemini-2.5-flash": {
+      "kind": "model",
+      "items": 3000,
+      "quality_mean": 0.43533333333333335,
+      "quality_ci": [
+        0.4206666666666667,
+        0.4495
+      ],
+      "pass_rate": 0.44266666666666665,
+      "pass_rate_ci": [
+        0.42478932341238435,
+        0.4606559527242785
+      ],
+      "cost_total_usd": 24.5795805,
+      "cost_per_item_usd": 0.0081931935,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.0012288708038255115
+      ],
+      "latency_ms": null,
+      "models_chosen": {
+        "gemini-2.5-flash": 3000
+      },
+      "by_family": {
+        "aime": {
+          "items": 16,
+          "quality": 0.6875,
+          "cost_usd": 0.6525715999999999
+        },
+        "arenahard": {
+          "items": 184,
+          "quality": 0.5434782608695652,
+          "cost_usd": 1.4136404
+        },
+        "gpqa": {
+          "items": 52,
+          "quality": 0.7115384615384616,
+          "cost_usd": 0.681586
+        },
+        "hle": {
+          "items": 510,
+          "quality": 0.06666666666666667,
+          "cost_usd": 16.6228728
+        },
+        "livecodebench": {
+          "items": 243,
+          "quality": 0.6337448559670782,
+          "cost_usd": 1.303902
+        },
+        "livemathbench": {
+          "items": 29,
+          "quality": 0.6551724137931034,
+          "cost_usd": 0.4662989
+        },
+        "mmlupro": {
+          "items": 739,
+          "quality": 0.8119079837618404,
+          "cost_usd": 2.45287
+        },
+        "simpleqa": {
+          "items": 1108,
+          "quality": 0.30144404332129965,
+          "cost_usd": 0.1253442
+        },
+        "swe-bench": {
+          "items": 119,
+          "quality": 0.14285714285714285,
+          "cost_usd": 0.8604946
+        }
+      }
+    },
+    "deepseek-v3-0324": {
+      "kind": "model",
+      "items": 3000,
+      "quality_mean": 0.4241666666666667,
+      "quality_ci": [
+        0.40949583333333334,
+        0.43866666666666665
+      ],
+      "pass_rate": 0.433,
+      "pass_rate_ci": [
+        0.41517540602871517,
+        0.45095541474016243
+      ],
+      "cost_total_usd": 2.25722164,
+      "cost_per_item_usd": 0.0007524072133333334,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.0012288708038255115
+      ],
+      "latency_ms": null,
+      "models_chosen": {
+        "deepseek-v3-0324": 3000
+      },
+      "by_family": {
+        "aime": {
+          "items": 16,
+          "quality": 0.375,
+          "cost_usd": 0.040726200000000004
+        },
+        "arenahard": {
+          "items": 184,
+          "quality": 0.5842391304347826,
+          "cost_usd": 0.22043801
+        },
+        "gpqa": {
+          "items": 52,
+          "quality": 0.5769230769230769,
+          "cost_usd": 0.04461227
+        },
+        "hle": {
+          "items": 510,
+          "quality": 0.03137254901960784,
+          "cost_usd": 0.45426088
+        },
+        "livecodebench": {
+          "items": 243,
+          "quality": 0.6995884773662552,
+          "cost_usd": 0.34381286
+        },
+        "livemathbench": {
+          "items": 29,
+          "quality": 0.5172413793103449,
+          "cost_usd": 0.03582374
+        },
+        "mmlupro": {
+          "items": 739,
+          "quality": 0.7767253044654939,
+          "cost_usd": 0.45482283
+        },
+        "simpleqa": {
+          "items": 1108,
+          "quality": 0.2951263537906137,
+          "cost_usd": 0.12243386
+        },
+        "swe-bench": {
+          "items": 119,
+          "quality": 0.226890756302521,
+          "cost_usd": 0.5402909899999999
+        }
+      }
+    },
+    "qwen3-235b-a22b-2507": {
+      "kind": "model",
+      "items": 3000,
+      "quality_mean": 0.5463333333333333,
+      "quality_ci": [
+        0.5313333333333333,
+        0.5608333333333333
+      ],
+      "pass_rate": 0.553,
+      "pass_rate_ci": [
+        0.5349977454452575,
+        0.570898773762013
+      ],
+      "cost_total_usd": 2.5555968399999998,
+      "cost_per_item_usd": 0.0008518656133333333,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.0012288708038255115
+      ],
+      "latency_ms": null,
+      "models_chosen": {
+        "qwen3-235b-a22b-2507": 3000
+      },
+      "by_family": {
+        "aime": {
+          "items": 16,
+          "quality": 0.875,
+          "cost_usd": 0.08380745
+        },
+        "arenahard": {
+          "items": 184,
+          "quality": 0.7228260869565217,
+          "cost_usd": 0.19418307
+        },
+        "gpqa": {
+          "items": 52,
+          "quality": 0.5769230769230769,
+          "cost_usd": 0.01559515
+        },
+        "hle": {
+          "items": 510,
+          "quality": 0.08431372549019608,
+          "cost_usd": 1.12393709
+        },
+        "livecodebench": {
+          "items": 243,
+          "quality": 0.6748971193415638,
+          "cost_usd": 0.25484029999999996
+        },
+        "livemathbench": {
+          "items": 29,
+          "quality": 0.6896551724137931,
+          "cost_usd": 0.06246589
+        },
+        "mmlupro": {
+          "items": 739,
+          "quality": 0.8213802435723951,
+          "cost_usd": 0.44535868
+        },
+        "simpleqa": {
+          "items": 1108,
+          "quality": 0.5514440433212996,
+          "cost_usd": 0.053489289999999995
+        },
+        "swe-bench": {
+          "items": 119,
+          "quality": 0.14285714285714285,
+          "cost_usd": 0.3219199200000001
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "gemini-2.5-pro": {
+      "against": "gpt-5",
+      "quality_delta": 0.015833333333333335,
+      "quality_delta_ci": [
+        -0.004751041666666674,
+        0.03608437500000002
+      ],
+      "quality_delta_p_value": 0.0559720139930035,
+      "items_better": 363,
+      "items_worse": 316,
+      "cost_ratio": 2.0859344170024654,
+      "cost_ratio_ci": [
+        1.9501372426999546,
+        2.2297171321836493
+      ],
+      "p95_latency_ci": null,
+      "verdicts": {
+        "quality": "pass",
+        "cost": "regression"
+      },
+      "verdict": "regression"
+    },
+    "gemini-2.5-flash": {
+      "against": "gpt-5",
+      "quality_delta": -0.1515,
+      "quality_delta_ci": [
+        -0.173,
+        -0.12941562499999998
+      ],
+      "quality_delta_p_value": 0.0009995002498750624,
+      "items_better": 174,
+      "items_worse": 632,
+      "cost_ratio": 0.2879899995699116,
+      "cost_ratio_ci": [
+        0.25696930850591515,
+        0.3228723676099115
+      ],
+      "p95_latency_ci": null,
+      "verdicts": {
+        "quality": "regression",
+        "cost": "pass"
+      },
+      "verdict": "regression"
+    },
+    "deepseek-v3-0324": {
+      "against": "gpt-5",
+      "quality_delta": -0.16266666666666665,
+      "quality_delta_ci": [
+        -0.18416875000000002,
+        -0.14141562499999996
+      ],
+      "quality_delta_p_value": 0.0009995002498750624,
+      "items_better": 161,
+      "items_worse": 655,
+      "cost_ratio": 0.02644704449422134,
+      "cost_ratio_ci": [
+        0.024503120154854695,
+        0.028584561724629268
+      ],
+      "p95_latency_ci": null,
+      "verdicts": {
+        "quality": "regression",
+        "cost": "pass"
+      },
+      "verdict": "regression"
+    },
+    "qwen3-235b-a22b-2507": {
+      "against": "gpt-5",
+      "quality_delta": -0.0405,
+      "quality_delta_ci": [
+        -0.064,
+        -0.019166666666666665
+      ],
+      "quality_delta_p_value": 0.0009995002498750624,
+      "items_better": 350,
+      "items_worse": 470,
+      "cost_ratio": 0.029942998126126174,
+      "cost_ratio_ci": [
+        0.027501269090347075,
+        0.03250166681537759
+      ],
+      "p95_latency_ci": null,
+      "verdicts": {
+        "quality": "inconclusive",
+        "cost": "pass"
+      },
+      "verdict": "inconclusive"
+    }
+  },
+  "regression": true,
+  "label": "MEASURED offline on the named dataset; not a production routing result",
+  "route_arms": "route arms run the production decide_route on recorded token counts; precomputed datasets carry no deployment attributes, so the hard-constraint filter (tiers, regions, allow-lists, context windows) is not applied offline"
+}

@@ -74,9 +74,11 @@ Automated suite with two tenants A and B; for every API, cache, log query, decis
 - **Performance gate (nightly):** overhead p99 regression > 20 % vs main fails the job.
 - Results posted as CI artefacts; trend tracked in `benchmarks/history.csv`.
 
+- **Implemented (M7, ADR-024):** `python -m nexus.evaluation.experiments run <config> [--fail-on-regression]` and `compare <baseline-run> <candidate-run> --arm <arm>` (exit 3 on regression). Verdicts come from paired, family-stratified bootstrap intervals and Clopper-Pearson intervals, Bonferroni-adjusted over arms, never from point estimates. LtT certification and family floors are not implemented yet.
+
 ## 8. Online evaluation
 
-- **Shadow mode** (RT-5): candidate policy decisions logged next to the active policy. It measures **disagreement rate and predicted** cost/quality change only — realised quality of unchosen models is not observable online.
+- **Shadow mode** (RT-5): candidate policy decisions logged next to the active policy. It measures **disagreement rate and predicted** cost/quality change only — realised quality of unchosen models is not observable online. Implemented in M7 as tenant shadow policies (ADR-024): agreement with a Clopper-Pearson interval and a cost delta labelled PREDICTED.
 - **Sampled judging** (EV-5): configurable sampling with consent; the judge is itself an egress destination and must satisfy the item's classification and region constraints (otherwise the item is not sampled). Paired reference calls (ROUTING_ENGINE_DESIGN §2.3) give the online target. Window size is chosen from observed variance for a stated detection power; at low volume only alerting runs. Consenting tenants are not a random sample of traffic — results are reported per tenant, not pooled as "the" production quality.
 - **A/B experiments** (P2): randomised assignment by tenant-chosen unit (key/session), sequential testing with pre-declared metrics and stopping rules.
 - **Off-policy evaluation** (P2): clipped/self-normalised IPS and DR estimates from logged propensities of the exploring policy, with effective sample size; declared infeasible below a minimum count of judged explored samples.

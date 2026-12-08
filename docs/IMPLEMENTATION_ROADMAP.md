@@ -132,6 +132,29 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 
 **Acceptance:** a deliberately degraded policy is blocked by the gate. → **MVP complete.**
 
+- **M7 outcome (2026-12-08), adapted to G1 FAIL (ADR-024):**
+  - *Delivered:* versioned datasets with fingerprints; deterministic pluggable evaluators; experiment configurations with model and route arms; precomputed and loopback endpoint executors with budgets; paired-bootstrap reports with Bonferroni-adjusted quality, cost, error-rate and p95-latency gates (pass / regression / inconclusive); CLI `run`/`compare`/`history` with exit code 3 on regression; operator-only run history API; tenant shadow policies evaluated in the request path without serving, recorded in decision records, with metrics and an audited admin API and report.
+  - *Gate:* 576 tests pass with the integration and isolation suites mandatory. Independent security, architecture and implementation reviews found no critical issue. The high findings were fixed and tested: generated run ids that could not be registered, and unbounded spend through a loopback gateway.
+  - **Acceptance (MEASURED, one Windows host, clean tree at `12e8f10e`):** deliberately degraded policies are blocked, and every run with a degraded arm exits 3.
+    - [E2](../benchmarks/results/eval-e2-route-policies-20261208t193830z-12e8f10e/report.md): against `static-gpt-5` on a 3,000-item LLMRouterBench sample, `cheapest-3` scores −0.163 quality (95 % CI −0.182 to −0.144, Bonferroni-adjusted) and `rule-long-to-gpt-5` scores −0.151 (−0.171 to −0.132). Both are flagged as regressions; costs were 0.026× and 0.354× the baseline.
+    - [E1](../benchmarks/results/eval-e1-model-comparison-20261208t193821z-12e8f10e/report.md) (model comparison):
+      - `gemini-2.5-pro` scores +0.016 quality (−0.005 to +0.036), not significant, and its cost ratio is 2.09× (1.95–2.23), so it is flagged by the cost gate.
+      - `qwen3-235b-a22b-2507` scores −0.041 (−0.064 to −0.019) at 0.030× cost. The interval straddles the 0.02 tolerance, so the verdict is **inconclusive**.
+    - [E3](../benchmarks/results/eval-e3-mock-latency-reliability-20261208t193840z-12e8f10e/report.md) (mock provider on loopback, not the gateway; 80 synthetic items):
+      - a 40 ms TTFT arm has p95 47.5 ms against 3.0 ms, so the latency gate fires;
+      - a truncating arm loses all quality;
+      - a 503 arm has a 100 % error rate.
+      - With 0 errors in 80 items the error-rate gate stays inconclusive at a 5 % limit: there are too few items to prove a rate below 5 %.
+    - These are offline measurements on public or synthetic data, not production routing improvements.
+  - *Not delivered:*
+    - the gate blocking route activation automatically;
+    - Learn-then-Test certification and per-family floors;
+    - gate-set rotation;
+    - prompt-variant arms;
+    - Grafana dashboards as code (OB-4);
+    - a shadow overhead benchmark;
+    - offline application of deployment constraints to precomputed route arms.
+
 ### Post-MVP (P2), in suggested order
 1. Guardrails: PII detector (local, pinned model files) feeding classification; injection classifier; output checks — each with published effectiveness metrics.
 2. Online judging (EV-5) with paired reference sampling; μ adaptation (E9); OPE.

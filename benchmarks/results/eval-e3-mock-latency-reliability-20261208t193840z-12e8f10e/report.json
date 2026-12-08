@@ -1,0 +1,334 @@
+{
+  "experiment": "e3-mock-latency-reliability",
+  "dataset": "mock-smoke@v1",
+  "evaluator": {
+    "name": "exact_match",
+    "params": {}
+  },
+  "baseline": "reference",
+  "items": 80,
+  "seed": 20261208,
+  "resamples": 1000,
+  "level": 0.95,
+  "comparison_level": 0.9833333333333333,
+  "multiplicity": "Bonferroni over 3 comparison(s); gates use the adjusted level",
+  "thresholds": {
+    "max_quality_drop": 0.02,
+    "max_cost_increase": null,
+    "max_error_rate": 0.05,
+    "max_p95_latency_ms": 30.0
+  },
+  "arms": {
+    "reference": {
+      "kind": "model",
+      "items": 80,
+      "quality_mean": 1.0,
+      "quality_ci": [
+        1.0,
+        1.0
+      ],
+      "pass_rate": 1.0,
+      "pass_rate_ci": [
+        0.9549359649323077,
+        1.0
+      ],
+      "cost_total_usd": 0.0013900000000000002,
+      "cost_per_item_usd": 1.7375000000000002e-05,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.045064035067692285
+      ],
+      "latency_ms": {
+        "p50": 1.8646500029717572,
+        "p95": 3.0378849947737705,
+        "p99": 17.20560799825726,
+        "measured": 80
+      },
+      "models_chosen": {
+        "mock-echo:tokens=4": 80
+      },
+      "by_family": {
+        "arithmetic": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000288
+        },
+        "format": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        },
+        "greeting": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000286
+        },
+        "lookup": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        },
+        "summary": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        }
+      }
+    },
+    "slow": {
+      "kind": "model",
+      "items": 80,
+      "quality_mean": 1.0,
+      "quality_ci": [
+        1.0,
+        1.0
+      ],
+      "pass_rate": 1.0,
+      "pass_rate_ci": [
+        0.9549359649323077,
+        1.0
+      ],
+      "cost_total_usd": 0.0013900000000000002,
+      "cost_per_item_usd": 1.7375000000000002e-05,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.045064035067692285
+      ],
+      "latency_ms": {
+        "p50": 46.18249999839463,
+        "p95": 47.45479500197689,
+        "p99": 47.91563300372218,
+        "measured": 80
+      },
+      "models_chosen": {
+        "mock-echo:tokens=4,ttft=40": 80
+      },
+      "by_family": {
+        "arithmetic": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000288
+        },
+        "format": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        },
+        "greeting": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000286
+        },
+        "lookup": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        },
+        "summary": {
+          "items": 16,
+          "quality": 1.0,
+          "cost_usd": 0.000272
+        }
+      }
+    },
+    "truncated": {
+      "kind": "model",
+      "items": 80,
+      "quality_mean": 0.0,
+      "quality_ci": [
+        0.0,
+        0.0
+      ],
+      "pass_rate": 0.0,
+      "pass_rate_ci": [
+        0.0,
+        0.045064035067692285
+      ],
+      "cost_total_usd": 0.000535,
+      "cost_per_item_usd": 6.6875e-06,
+      "error_rate": 0.0,
+      "error_rate_ci": [
+        0.0,
+        0.045064035067692285
+      ],
+      "latency_ms": {
+        "p50": 2.102750000631204,
+        "p95": 3.0532200002198797,
+        "p99": 3.5422680010378795,
+        "measured": 80
+      },
+      "models_chosen": {
+        "mock-echo:tokens=2": 80
+      },
+      "by_family": {
+        "arithmetic": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.000112
+        },
+        "format": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.000104
+        },
+        "greeting": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.00011099999999999999
+        },
+        "lookup": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.000104
+        },
+        "summary": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.000104
+        }
+      }
+    },
+    "unavailable": {
+      "kind": "model",
+      "items": 80,
+      "quality_mean": 0.0,
+      "quality_ci": [
+        0.0,
+        0.0
+      ],
+      "pass_rate": 0.0,
+      "pass_rate_ci": [
+        0.0,
+        0.045064035067692285
+      ],
+      "cost_total_usd": 0.0,
+      "cost_per_item_usd": 0.0,
+      "error_rate": 1.0,
+      "error_rate_ci": [
+        0.9549359649323077,
+        1.0
+      ],
+      "latency_ms": {
+        "p50": 1.882050000858726,
+        "p95": 2.464534999671741,
+        "p99": 2.6094039955933113,
+        "measured": 80
+      },
+      "models_chosen": {
+        "(none)": 80
+      },
+      "by_family": {
+        "arithmetic": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.0
+        },
+        "format": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.0
+        },
+        "greeting": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.0
+        },
+        "lookup": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.0
+        },
+        "summary": {
+          "items": 16,
+          "quality": 0.0,
+          "cost_usd": 0.0
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "slow": {
+      "against": "reference",
+      "quality_delta": 0.0,
+      "quality_delta_ci": [
+        0.0,
+        0.0
+      ],
+      "quality_delta_p_value": 1.0,
+      "items_better": 0,
+      "items_worse": 0,
+      "cost_ratio": 1.0,
+      "cost_ratio_ci": [
+        1.0,
+        1.0
+      ],
+      "p95_latency_ci": [
+        47.11742462505754,
+        47.84355312480329
+      ],
+      "verdicts": {
+        "quality": "pass",
+        "error_rate": "inconclusive",
+        "p95_latency": "regression"
+      },
+      "verdict": "regression"
+    },
+    "truncated": {
+      "against": "reference",
+      "quality_delta": -1.0,
+      "quality_delta_ci": [
+        -1.0,
+        -1.0
+      ],
+      "quality_delta_p_value": 0.001998001998001998,
+      "items_better": 0,
+      "items_worse": 80,
+      "cost_ratio": 0.3848920863309352,
+      "cost_ratio_ci": [
+        0.3846431146359048,
+        0.3850574712643678
+      ],
+      "p95_latency_ci": [
+        2.5800592471568984,
+        3.4637400014617
+      ],
+      "verdicts": {
+        "quality": "regression",
+        "error_rate": "inconclusive",
+        "p95_latency": "pass"
+      },
+      "verdict": "regression"
+    },
+    "unavailable": {
+      "against": "reference",
+      "quality_delta": -1.0,
+      "quality_delta_ci": [
+        -1.0,
+        -1.0
+      ],
+      "quality_delta_p_value": 0.001998001998001998,
+      "items_better": 0,
+      "items_worse": 80,
+      "cost_ratio": 0.0,
+      "cost_ratio_ci": [
+        0.0,
+        0.0
+      ],
+      "p95_latency_ci": [
+        2.2677139981078653,
+        2.6090199949976522
+      ],
+      "verdicts": {
+        "quality": "regression",
+        "error_rate": "regression",
+        "p95_latency": "pass"
+      },
+      "verdict": "regression"
+    }
+  },
+  "regression": true,
+  "label": "MEASURED offline on the named dataset; not a production routing result",
+  "route_arms": "route arms run the production decide_route on recorded token counts; precomputed datasets carry no deployment attributes, so the hard-constraint filter (tiers, regions, allow-lists, context windows) is not applied offline"
+}
