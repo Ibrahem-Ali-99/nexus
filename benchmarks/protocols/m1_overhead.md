@@ -86,4 +86,19 @@ for latency runs, so the upstream itself contributes almost no latency.
 
 ## Deviations
 
-None yet.
+**Deviation 1 (2026-12-07): harness capacity and process pinning; recorded before the first
+reportable run.** Two smoke runs on a dirty tree (written to `benchmarks/scratch/`, never
+reported) showed the harness itself was the bottleneck. A single mock process and a single
+load-generator process both saturated at about 270 RPS in *both* arms, so the throughput
+measurement measured the harness, not the gateway. Also, `uv`'s venv launcher meant that CPU
+pinning and RSS sampling hit the launcher process rather than the Python child. Changes:
+
+- The mock runs with 4 uvicorn workers; throughput load comes from 4 load-generator processes
+  of concurrency 16 each (total 64, as pre-registered).
+- Pinning and peak-RSS sampling apply to the whole process tree of the gateway (and of the
+  mock/load generator for the "remaining cores" mask).
+- `NEXUS_UPSTREAM_MAX_CONNECTIONS` (default 1000) replaces a hard-coded 200-connection egress
+  pool cap that would have made the 500-stream check fail regardless of gateway behaviour.
+
+Smoke-run numbers were seen by the experimenter (gateway ~360 RPS non-streaming at c=64).
+Profiles, sample sizes, verdict thresholds and analysis are unchanged.
