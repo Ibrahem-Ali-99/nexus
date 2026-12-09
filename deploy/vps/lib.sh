@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared settings for the deploy/vps scripts. Sourced, not executed.
 # The checkout lives at NEXUS_HOME (default /opt/nexus) and is owned by the "nexus" user.
 
@@ -5,6 +6,7 @@ NEXUS_HOME="${NEXUS_HOME:-/opt/nexus}"
 NEXUS_PROJECT="${NEXUS_PROJECT:-nexus}"
 ENV_FILE="$NEXUS_HOME/deploy/compose/platform.env"
 STATE_DIR="$NEXUS_HOME/.deploy"   # git-ignored: deployed refs and logs
+# shellcheck disable=SC2034 # used by the scripts that source this file
 BACKUP_DIR="${NEXUS_BACKUP_DIR:-/var/backups/nexus}"
 # Images are tagged with the commit they were built from, so every script runs the images of
 # the checked-out release, never a stale or foreign "local" tag. deploy.sh builds them.
