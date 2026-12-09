@@ -967,3 +967,49 @@ async def test_exact_cache_serves_repeat_requests_per_tenant_and_purges(
         live.tenant,
     )
     assert len(actions) == 1
+
+
+async def test_console_read_endpoints_are_role_and_tenant_scoped(
+    live: Live, tenants: Tenants
+) -> None:
+    """The console's model registry and limits views: content- and secret-free, read by the
+    tenant's own roles, refused to another tenant's credentials."""
+    headers = live.admin_headers()
+    key = await live.new_key()
+    async with httpx.AsyncClient(base_url=live.admin) as http:
+        r = await http.put(
+            f"/admin/v1/tenants/{live.tenant}/keys/{key['id']}/limits",
+            headers=headers,
+            json={"requests_per_minute": 50},
+        )
+        assert r.status_code == 204
+
+        async def mint(role: str, tenant: uuid.UUID) -> dict[str, str]:
+            r = await http.post(
+                "/admin/v1/credentials",
+                headers=headers,
+                json={
+                    "role": role,
+                    "tenant_id": str(tenant),
+                    "name": "console",
+                    "expires_in_days": 1,
+                },
+            )
+            assert r.status_code == 201, r.text
+            return {"authorization": f"Bearer {r.json()['token']}"}
+
+        viewer = await mint("viewer", live.tenant)
+        other = await mint("viewer", tenants.b)
+        models = await http.get(f"/admin/v1/tenants/{live.tenant}/models", headers=viewer)
+        assert models.status_code == 200
+        listed = models.json()["models"]
+        assert any(m["alias"] == "t/echo" for m in listed)
+        assert not any({"endpoint", "api_key_env"} & m.keys() for m in listed)
+        limits = await http.get(f"/admin/v1/tenants/{live.tenant}/limits", headers=viewer)
+        assert limits.status_code == 200
+        assert {"api_key_id": key["id"], "requests_per_minute": 50}.items() <= next(
+            row for row in limits.json()["limits"] if row["api_key_id"] == key["id"]
+        ).items()
+        for path in ("models", "limits"):
+            denied = await http.get(f"/admin/v1/tenants/{live.tenant}/{path}", headers=other)
+            assert denied.status_code == 403, path

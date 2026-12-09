@@ -46,6 +46,7 @@ from nexus.metering.budget import BudgetLedger, BudgetMode, BudgetScope
 from nexus.metering.limits import Limits, LimitStore, UnknownKeyError
 from nexus.pipeline.drain import Drain
 from nexus.policy.activation_gate import GateRejectedError, check_evidence
+from nexus.policy.model import Deployment
 from nexus.policy.routes_store import RouteConflictError, RouteNotFoundError, RouteStore
 from nexus.policy.shadow_store import (
     MAX_SHADOW_DAYS,
@@ -88,6 +89,8 @@ class AdminServices:
     # when the operator turned the gate off (NEXUS_ROUTE_ACTIVATION_GATE=off).
     route_gate_max_age: timedelta | None = None
     cache: ExactCache | None = None  # CA-1: purged on tenant deletion and on request
+    # The deployments a tenant may route to (console model registry; read-only).
+    deployments: Callable[[uuid.UUID], Awaitable[dict[str, Deployment]]] | None = None
 
 
 # Request models -------------------------------------------------------------------------------
@@ -705,6 +708,38 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
     ) -> Response:
         await allow(actor, Permission.TENANT_ENVELOPE, tenant_id)
         return await put_budget(actor, tenant_id, BudgetScope.TENANT, None, body)
+
+    @app.get("/admin/v1/tenants/{tenant_id}/models")
+    async def list_models(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:
+        """Deployments visible to the tenant, without endpoints or credential names."""
+        await allow(actor, Permission.ROUTE_READ, tenant_id)
+        visible = await need(services.deployments, "model registry")(tenant_id)
+        return {
+            "models": [
+                {
+                    "alias": d.alias,
+                    "provider": d.provider,
+                    "upstream_model": d.upstream_model,
+                    "privacy_tier": d.privacy_tier.value,
+                    "region": d.region,
+                    "context_window": d.context_window,
+                    "max_output_tokens": d.max_output_tokens,
+                    "capabilities": sorted(d.capabilities),
+                    "enabled": d.enabled,
+                    "priced": d.price is not None,
+                    "input_per_mtok": None if d.price is None else str(d.price.input_per_mtok),
+                    "output_per_mtok": None if d.price is None else str(d.price.output_per_mtok),
+                    "max_concurrency": d.max_concurrency,
+                    "tokens_per_minute": d.tokens_per_minute,
+                }
+                for d in sorted(visible.values(), key=lambda d: d.alias)
+            ]
+        }
+
+    @app.get("/admin/v1/tenants/{tenant_id}/limits")
+    async def list_limits(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:
+        await allow(actor, Permission.BUDGET_READ, tenant_id)
+        return {"limits": await need(services.limits, "limit store").configured(tenant_id)}
 
     @app.get("/admin/v1/tenants/{tenant_id}/budget")
     async def get_budget(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:

@@ -334,6 +334,24 @@ class LimitStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
+    async def configured(self, tenant_id: uuid.UUID) -> list[dict[str, object]]:
+        """The tenant's configured limits: the tenant-wide row (``api_key_id`` None) and per key."""
+        async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
+            rows = await conn.fetch(
+                "SELECT api_key_id, requests_per_minute, tokens_per_minute, max_concurrency, "
+                "updated_at FROM nexus.rate_limit ORDER BY api_key_id NULLS FIRST LIMIT 1000"
+            )
+        return [
+            {
+                "api_key_id": None if r["api_key_id"] is None else str(r["api_key_id"]),
+                "requests_per_minute": r["requests_per_minute"],
+                "tokens_per_minute": r["tokens_per_minute"],
+                "max_concurrency": r["max_concurrency"],
+                "updated_at": r["updated_at"].isoformat(),
+            }
+            for r in rows
+        ]
+
     async def set(self, tenant_id: uuid.UUID, api_key_id: uuid.UUID | None, limits: Limits) -> None:
         async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
             if api_key_id is not None:
