@@ -64,3 +64,110 @@ jobs:
           docker compose -f deploy/compose/docker-compose.yml exec -T postgres \
             psql -U nexus_owner -d nexus -c "CREATE EXTENSION IF NOT EXISTS vector;"
           docker compose -f deploy/compose/docker-compose.yml down -v
+
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Dependency audit (runtime dependencies)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Type check
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint -- --max-warnings 0
+      - name: Unit tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Base images pinned by digest
+        run: |
+          if grep -hE '^FROM [^ ]*[:/]' deploy/*/Dockerfile | grep -v '@sha256:'; then
+            echo "Every base image must be pinned by digest"; exit 1; fi
+      - name: Build the gateway image
+        run: docker build -f deploy/gateway/Dockerfile -t nexus-gateway:ci .
+      - name: Build the console image
+        run: docker build -f deploy/console/Dockerfile -t nexus-console:ci .
+      - name: Images run as non-root users
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' nexus-gateway:ci)" = nexus
+          test "$(docker image inspect -f '{{.Config.User}}' nexus-console:ci)" = node
+
+  e2e:
+    # The whole platform from an empty database, seeded with the synthetic demo tenant, then the
+    # Playwright suite (axe, roles, tenant confinement, gate refusal, streaming) through the proxy.
+    needs: [console, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose -p nexus-ci --env-file deploy/compose/platform.env -f deploy/compose/docker-compose.yml -f deploy/compose/platform.yml
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8  # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Generate throwaway secrets (never printed)
+        run: |
+          python3 - <<'PY'
+          import base64, json, secrets
+          h = lambda: secrets.token_hex(32)
+          b = lambda: base64.b64encode(secrets.token_bytes(32)).decode()
+          values = {
+              "POSTGRES_PASSWORD": h(), "NEXUS_APP_DB_PASSWORD": h(), "NEXUS_ADMIN_DB_PASSWORD": h(),
+              "GRAFANA_ADMIN_PASSWORD": h(), "NEXUS_KEY_PEPPERS": json.dumps({"1": b()}),
+              "NEXUS_ADMIN_TOKEN": h(), "NEXUS_CACHE_KEY": b(), "CONSOLE_SESSION_SECRET": b(),
+          }
+          with open("deploy/compose/platform.env", "w") as f:
+              f.writelines(f"{k}={v}\n" for k, v in values.items())
+          PY
+          chmod 600 deploy/compose/platform.env
+      - name: Start the platform
+        run: $COMPOSE --profile demo up -d --build --wait --wait-timeout 300
+      - name: Seed the synthetic demo tenant
+        run: |
+          mkdir -p .demo
+          NEXUS_SEED_USER="$(id -u):$(id -g)" $COMPOSE --profile seed run --rm seed \
+            python scripts/seed_demo.py --gateway http://127.0.0.1:8080 --admin http://127.0.0.1:8081 --operator-credential
+      - name: Enable the playground for the demo tenant
+        run: |
+          grep -E '^CONSOLE_PLAYGROUND_(KEY|TENANT)=' .demo/secrets.env >> deploy/compose/platform.env
+          $COMPOSE --profile demo up -d --wait console
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Install Playwright
+        working-directory: console
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: End-to-end tests through the HTTPS proxy
+        working-directory: console
+        run: |
+          set -a; . ../.demo/secrets.env; set +a
+          E2E_OPERATOR_TOKEN="$DEMO_OPERATOR_CREDENTIAL" E2E_TENANT_ADMIN_TOKEN="$DEMO_TENANT_ADMIN_CREDENTIAL" \
+          E2E_VIEWER_TOKEN="$DEMO_VIEWER_CREDENTIAL" E2E_TENANT="$DEMO_TENANT_ID" \
+          E2E_BASE_URL=https://localhost:8443 E2E_IGNORE_HTTPS_ERRORS=1 npx playwright test
+      - name: Service logs on failure (no secrets are logged)
+        if: failure()
+        run: $COMPOSE --profile demo logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: $COMPOSE --profile demo --profile seed down -v

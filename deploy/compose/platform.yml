@@ -152,6 +152,8 @@ services:
       target: demo
     profiles: [seed]
     network_mode: service:pod
+    # On Linux, run as the checkout's owner so it can write .demo/ (NEXUS_SEED_USER="$(id -u):$(id -g)").
+    user: ${NEXUS_SEED_USER:-10001:10001}
     working_dir: /repo
     command: ["python", "scripts/seed_demo.py", "--gateway", "http://127.0.0.1:8080", "--admin", "http://127.0.0.1:8081"]
     environment:
