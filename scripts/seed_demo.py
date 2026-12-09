@@ -83,7 +83,9 @@ PRICES = {
 ALL = list(DEPLOYMENTS)
 
 ROUTE_V1 = {"strategy": "static", "candidates": ["demo/private-local"]}
-ROUTE_V2 = {"strategy": "cheapest", "candidates": ALL}
+# Every candidate an evaluated route may pick needs a price; the unpriced deployment is shown
+# through direct requests instead (excluded as no_price).
+ROUTE_V2 = {"strategy": "cheapest", "candidates": [a for a in ALL if DEPLOYMENTS[a][5]]}
 ROUTE_V3 = {"strategy": "static", "candidates": ["demo/flaky-local"]}
 
 
@@ -256,71 +258,55 @@ async def register(admin: Admin, run: dict[str, Any]) -> str:
 
 
 async def routes_and_gate(admin: Admin, t: str, gateway: str, eval_key: str) -> dict[str, Any]:
+    """v1 and v2 go live on passing evidence; v3 is refused. Resumes from the active version."""
     base = f"/admin/v1/tenants/{t}"
-    existing = await admin.call("GET", f"{base}/routes/support", ok=(200, 404))
-    if existing.status_code == 200 and any(v["active"] for v in existing.json()["versions"]):
-        return {"skipped": "route support already active"}
-    reference = {"name": "reference", "model": "demo/private-local"}
-    run_a = await register(
-        admin,
-        run_experiment(
+
+    async def versions() -> list[dict[str, Any]]:
+        r = await admin.call("GET", f"{base}/routes/support", ok=(200, 404))
+        return list(r.json()["versions"]) if r.status_code == 200 else []
+
+    def active() -> dict[str, Any] | None:
+        return next((v["definition"] for v in current if v["active"]), None)
+
+    async def evidence(name: str, arms: list[dict[str, Any]], baseline: str) -> str:
+        return await register(admin, run_experiment(name, arms, baseline, gateway, eval_key))
+
+    async def go_live(definition: dict[str, Any], run_id: str) -> None:
+        body = {"name": "support", "definition": definition, "activate": True}
+        await admin.call("POST", f"{base}/routes", json=body | {"evaluation_run_id": run_id})
+
+    result: dict[str, Any] = {}
+    current = await versions()
+    if active() is None:
+        reference = {"name": "reference", "model": "demo/private-local"}
+        run = await evidence(
             "demo-support-v1",
             [reference, {"name": "static-private", "route": ROUTE_V1}],
             "reference",
-            gateway,
-            eval_key,
-        ),
-    )
-    await admin.call(
-        "POST",
-        f"{base}/routes",
-        json={
-            "name": "support",
-            "definition": ROUTE_V1,
-            "activate": True,
-            "evaluation_run_id": run_a,
-        },
-    )
-    run_b = await register(
-        admin,
-        run_experiment(
-            "demo-support-v2",
-            [{"name": "current", "route": ROUTE_V1}, {"name": "cheapest-all", "route": ROUTE_V2}],
-            "current",
-            gateway,
-            eval_key,
-        ),
-    )
-    await admin.call(
-        "POST",
-        f"{base}/routes",
-        json={
-            "name": "support",
-            "definition": ROUTE_V2,
-            "activate": True,
-            "evaluation_run_id": run_b,
-        },
-    )
-    run_c = await register(
-        admin,
-        run_experiment(
-            "demo-support-v3",
-            [{"name": "current", "route": ROUTE_V2}, {"name": "flaky-only", "route": ROUTE_V3}],
-            "current",
-            gateway,
-            eval_key,
-        ),
-    )
-    created = await admin.call(
-        "POST", f"{base}/routes", json={"name": "support", "definition": ROUTE_V3}
-    )
-    refused = await admin.call(
-        "POST",
-        f"{base}/routes/support/activate",
-        ok=(409,),
-        json={"version": created.json()["version"], "evaluation_run_id": run_c},
-    )
-    return {"runs": [run_a, run_b, run_c], "v3_refused": refused.json()["detail"]}
+        )
+        await go_live(ROUTE_V1, run)
+        result["v1"] = run
+        current = await versions()
+    if active() == ROUTE_V1:
+        arms = [{"name": "current", "route": ROUTE_V1}, {"name": "cheapest", "route": ROUTE_V2}]
+        run = await evidence("demo-support-v2", arms, "current")
+        await go_live(ROUTE_V2, run)
+        result["v2"] = run
+        current = await versions()
+    if active() == ROUTE_V2 and not any(v["definition"] == ROUTE_V3 for v in current):
+        arms = [{"name": "current", "route": ROUTE_V2}, {"name": "flaky-only", "route": ROUTE_V3}]
+        run = await evidence("demo-support-v3", arms, "current")
+        created = await admin.call(
+            "POST", f"{base}/routes", json={"name": "support", "definition": ROUTE_V3}
+        )
+        refused = await admin.call(
+            "POST",
+            f"{base}/routes/support/activate",
+            ok=(409,),
+            json={"version": created.json()["version"], "evaluation_run_id": run},
+        )
+        result["v3_refused"] = refused.json()["detail"]
+    return result
 
 
 async def shadow(admin: Admin, t: str) -> None:
