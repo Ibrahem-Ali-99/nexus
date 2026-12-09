@@ -274,9 +274,17 @@ def parse_config(document: Mapping[str, Any]) -> ExperimentConfig:  # noqa: PLR0
         )
         # A loopback endpoint may still be a gateway in front of paid providers: every arm must
         # be priced so the mandatory cost budget is meaningful (an unpriced reply stops the run).
-        unpriced = [a.name for a in arms if a.model is None or a.model not in prices]
+        # A route arm is decided per item, as the gateway would, so every candidate it may pick
+        # must be priced too.
+        unpriced = [
+            a.name
+            for a in arms
+            if any(m not in prices for m in ([a.model] if a.model else a.policy.candidates))  # type: ignore[union-attr]
+        ]
         if unpriced:
-            msg = f"the endpoint executor needs model arms with prices; missing for {unpriced}"
+            msg = (
+                f"the endpoint executor needs prices for every arm's models; missing for {unpriced}"
+            )
             raise ExperimentError(msg)
     elif endpoint is not None or document.get("budget") is not None:
         raise ExperimentError("endpoint and budget apply only to the endpoint executor")
@@ -506,6 +514,9 @@ class EndpointExecutor:
 
             async def one(arm: Arm, index: int) -> Outcome:
                 item = dataset.items[index]
+                target, reason = _endpoint_target(arm, item, config.prices)
+                if target is None:
+                    return _failed(arm, item, None, "no_eligible_model")
                 hold = reservation_usd(item.messages, budget.max_output_tokens, config.prices)
                 async with gate:
                     if not await spend.reserve(hold):
@@ -515,7 +526,7 @@ class EndpointExecutor:
                         response = await client.post(
                             "/v1/chat/completions",
                             json={
-                                "model": arm.model,
+                                "model": target,
                                 "messages": list(item.messages),
                                 "max_tokens": budget.max_output_tokens,
                             },
@@ -524,7 +535,7 @@ class EndpointExecutor:
                         await spend.settle(hold, hold)  # it may have been served: keep it spent
                         return _failed(arm, item, None, f"transport:{type(error).__name__}")
                     latency = (time.perf_counter() - started) * 1000.0
-                return await self._score(config, arm, item, response, latency, hold, spend)
+                return await self._score(config, arm, item, response, latency, hold, spend, reason)
 
             tasks = [one(arm, i) for arm in config.arms for i in range(len(dataset.items))]
             return list(await asyncio.gather(*tasks))
@@ -538,6 +549,7 @@ class EndpointExecutor:
         latency: float,
         hold: float,
         spend: _Spend,
+        reason: str = "served",
     ) -> Outcome:
         if response.status_code != httpx.codes.OK:
             await spend.settle(hold, 0.0)  # an error reply is not billed by the gateway
@@ -569,8 +581,20 @@ class EndpointExecutor:
         )
         return Outcome(
             arm.name, item.id, item.family, chosen, score.value, score.passed, cost, latency,
-            None, "served",
+            None, reason,
         )  # fmt: skip
+
+
+def _endpoint_target(
+    arm: Arm, item: DatasetItem, prices: Mapping[str, Price]
+) -> tuple[str | None, str]:
+    """The model a request is sent to: the arm's model, or the route's decision for this item
+    (production ``decide_route``; input tokens estimated as UTF-8 bytes / 4)."""
+    if arm.model is not None:
+        return arm.model, "served"
+    assert arm.policy is not None  # noqa: S101 (parse_config guarantees one)
+    text = json.dumps(list(item.messages), ensure_ascii=False).encode()
+    return route_choice(arm.policy, prices, len(text) // 4)
 
 
 class _Spend:

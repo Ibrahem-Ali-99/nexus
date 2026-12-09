@@ -547,3 +547,48 @@ def test_latency_gate_uses_an_interval_and_comparisons_are_bonferroni_adjusted(
 def test_endpoint_executor_needs_a_key() -> None:
     with pytest.raises(ExperimentError, match="API key"):
         EndpointExecutor("")
+
+
+def test_endpoint_executor_sends_route_arms_to_the_routes_decision(tmp_path: Path) -> None:
+    """A route arm is decided per item by the production decide_route and the request goes to
+    the chosen model; an unpriced route candidate is refused before any request."""
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        sent.append(model)
+        return httpx.Response(
+            200,
+            json={
+                "model": model,
+                "choices": [{"message": {"content": "tok0"}}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 1},
+            },
+        )
+
+    raw = _endpoint_config() | {
+        "arms": [
+            {"name": "echo", "model": "mock-echo"},
+            {
+                "name": "cheap",
+                "route": {"strategy": "cheapest", "candidates": ["mock-echo", "mock-cheap"]},
+            },
+        ],
+        "prices": {
+            "mock-echo": {"input_per_mtok": 1.0, "output_per_mtok": 2.0},
+            "mock-cheap": {"input_per_mtok": 0.1, "output_per_mtok": 0.2},
+        },
+    }
+    _, outcomes = asyncio.run(
+        run_experiment(
+            parse_config(raw),
+            _jsonl(tmp_path, 3),
+            EndpointExecutor("k", httpx.MockTransport(handler)),
+        )
+    )
+    route = [o for o in outcomes if o.arm == "cheap"]
+    assert {o.model for o in route} == {"mock-cheap"}
+    assert sent.count("mock-cheap") == 3
+    unpriced = raw | {"prices": {"mock-echo": {"input_per_mtok": 1.0, "output_per_mtok": 2.0}}}
+    with pytest.raises(ExperimentError, match="cheap"):
+        parse_config(unpriced)
