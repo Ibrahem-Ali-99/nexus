@@ -10,8 +10,10 @@ STATE_DIR="$NEXUS_HOME/.deploy"   # git-ignored: deployed refs and logs
 COMPOSE=(docker compose -p "$NEXUS_PROJECT" --env-file "$ENV_FILE"
   -f "$NEXUS_HOME/deploy/compose/docker-compose.yml"
   -f "$NEXUS_HOME/deploy/compose/platform.yml"
-  -f "$NEXUS_HOME/deploy/compose/public-demo.yml"
-  --profile demo)
+  -f "$NEXUS_HOME/deploy/compose/public-demo.yml")
+# Optional host-specific Compose file (e.g. a fixed subnet where Docker's pools are exhausted).
+if [[ -n "${NEXUS_COMPOSE_EXTRA:-}" ]]; then COMPOSE+=(-f "$NEXUS_COMPOSE_EXTRA"); fi
+COMPOSE+=(--profile demo)
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
