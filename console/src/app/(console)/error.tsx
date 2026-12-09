@@ -1,0 +1,22 @@
+"use client";
+
+/** Unexpected failures only: admin API refusals are rendered in place by each page. */
+export default function ConsoleError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  return (
+    <div role="alert" className="max-w-xl py-10">
+      <h1 className="text-xl font-semibold">This page could not be shown</h1>
+      <p className="mt-2 text-graphite">
+        The console server hit an unexpected error. Details are in the console server log
+        {error.digest ? (
+          <>
+            {" "}under reference <code className="font-mono text-ink">{error.digest}</code>
+          </>
+        ) : null}
+        .
+      </p>
+      <button type="button" onClick={reset} className="mt-4 rounded-md bg-signal px-3 py-1.5 text-sm font-medium text-white">
+        Try again
+      </button>
+    </div>
+  );
+}

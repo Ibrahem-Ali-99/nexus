@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // A self-contained server bundle for the container image (deploy/console/Dockerfile).
+  output: "standalone",
+  devIndicators: false,
   allowedDevOrigins: ["127.0.0.1"],
   reactStrictMode: true,
   // The console talks to the loopback admin API only; no remote images or analytics.

@@ -15,7 +15,9 @@ What it creates (idempotent; re-running reuses the tenant and adds more traffic)
   and used as activation evidence (ADR-025): route ``support`` v1 and v2 are activated on
   passing evidence; v3 (always-failing) is refused on its regression;
 * a shadow policy, cache-eligible repeats, a rate-limited burst and a budget stop;
-* tenant-admin and viewer credentials for the console (printed once, valid 7 days).
+* tenant-admin and viewer credentials for the console (valid 7 days; earlier ones revoked),
+  written with the playground key to ``.demo/secrets.env`` (owner-only, git-ignored), never
+  printed.
 
 Prerequisites: the migrated Compose stack, the mock provider on 127.0.0.1:9100
 (``python -m nexus.providers.mock --port 9100``) and the gateway with the activation gate on,
@@ -398,6 +400,11 @@ async def traffic(gateway: str, keys: dict[str, dict[str, str]]) -> dict[str, in
 
 
 async def credentials(admin: Admin, t: str) -> dict[str, str]:
+    """Issue fresh console credentials, revoking the ones an earlier seed run issued."""
+    listed = await admin.call("GET", "/admin/v1/credentials", params={"tenant_id": t})
+    for c in listed.json()["credentials"]:
+        if str(c["name"]).startswith("demo console ") and c.get("revoked_at") is None:
+            await admin.call("POST", f"/admin/v1/credentials/{c['id']}/revoke")
     out = {}
     for role in ("tenant_admin", "viewer"):
         r = await admin.call(
@@ -419,6 +426,17 @@ async def main() -> int:
     parser.add_argument("--gateway", default="http://127.0.0.1:18080")
     parser.add_argument("--admin", default="http://127.0.0.1:18081")
     parser.add_argument("--traffic-only", action="store_true")
+    parser.add_argument(
+        "--secrets",
+        type=Path,
+        default=Path(".demo/secrets.env"),
+        help="file for the demo credentials (git-ignored; default .demo/secrets.env)",
+    )
+    parser.add_argument(
+        "--operator-credential",
+        action="store_true",
+        help="also issue a 1-day operator credential into the secrets file (CI end-to-end tests)",
+    )
     args = parser.parse_args()
     for name in ("NEXUS_OWNER_DATABASE_URL", "NEXUS_ADMIN_TOKEN"):
         if not os.environ.get(name):
@@ -440,11 +458,41 @@ async def main() -> int:
         await shadow(admin, t)
     summary["traffic"] = await traffic(args.gateway, state["keys"])
     tokens = await credentials(admin, t)
+    extra = {}
+    if args.operator_credential:
+        r = await admin.call(
+            "POST",
+            "/admin/v1/credentials",
+            json={"role": "operator", "name": "demo e2e operator", "expires_in_days": 1},
+        )
+        extra["DEMO_OPERATOR_CREDENTIAL"] = str(r.json()["token"])
+    path = write_secrets(
+        args.secrets,
+        {
+            "DEMO_TENANT_ID": t,
+            "DEMO_TENANT_ADMIN_CREDENTIAL": tokens["tenant_admin"],
+            "DEMO_VIEWER_CREDENTIAL": tokens["viewer"],
+            # The console playground's server-held key: a key of the demo tenant only.
+            "CONSOLE_PLAYGROUND_TENANT": t,
+            "CONSOLE_PLAYGROUND_KEY": state["keys"]["support"]["key"],
+        }
+        | extra,
+    )
+    summary["secrets_file"] = str(path)
     print(json.dumps(summary, indent=2))
-    print("\nConsole credentials (shown once, valid 7 days; keep them out of the repository):")
-    for role, token in tokens.items():
-        print(f"  {role}: {token}")
+    # Never printed: terminal scrollback, shell logs and CI output keep whatever is printed.
+    print(f"\nConsole credentials and the playground key were written to {path} (owner-only).")
     return 0
+
+
+def write_secrets(path: Path, values: dict[str, str]) -> Path:
+    """Write KEY=value lines, creating the file 0600 so it is never group/world-readable."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("# Demo secrets from scripts/seed_demo.py. Git-ignored: do not commit or share.\n")
+        f.writelines(f"{k}={v}\n" for k, v in values.items())
+    return path
 
 
 if __name__ == "__main__":

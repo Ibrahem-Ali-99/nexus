@@ -31,7 +31,7 @@ export default async function Reliability({ params }: { params: Promise<{ tenant
     <>
       <PageHeader
         title="Reliability"
-        description={`Attempt outcomes in the latest ${decisions.length} decisions. Latency percentiles, breaker transitions and limiter state are on the Grafana dashboards shipped in deploy/compose.`}
+        description={`Attempt outcomes in the latest ${decisions.length} decisions; upstream success counts only attempts sent to the provider. Latency percentiles, breaker transitions and limiter state are on the Grafana dashboards shipped in deploy/compose.`}
       />
       <Panel title="Recovery" className="mb-4">
         <p className="text-sm">
@@ -47,19 +47,21 @@ export default async function Reliability({ params }: { params: Promise<{ tenant
             <thead className="text-left text-xs text-graphite">
               <tr>
                 <th className="py-1 font-medium">Deployment</th>
-                {outcomes.map((o) => <th key={o} className="py-1 text-right font-medium">{o.replaceAll("_", " ")}</th>)}
-                <th className="py-1 text-right font-medium">Success rate</th>
+                {outcomes.map((o) => <th key={o} className="py-1 text-right font-medium">{label(o)}</th>)}
+                <th className="py-1 text-right font-medium" title="ok ÷ attempts sent to the provider">Upstream success</th>
               </tr>
             </thead>
             <tbody>
               {[...perModel].sort().map(([model, m]) => {
-                const total = [...m.values()].reduce((a, b) => a + b, 0);
-                const ok = (m.get("ok") ?? 0) + (m.get("cache_hit") ?? 0);
+                // Only attempts that reached the provider say anything about its reliability:
+                // budget refusals, open circuits and cache hits never called it.
+                const reached = [...m].filter(([o]) => !NOT_SENT.has(o)).reduce((a, [, n]) => a + n, 0);
+                const ok = m.get("ok") ?? 0;
                 return (
                   <tr key={model} className="border-t border-rule">
                     <td className="py-1.5"><Mono>{model}</Mono></td>
                     {outcomes.map((o) => <td key={o} className="py-1.5 text-right">{count(m.get(o) ?? 0)}</td>)}
-                    <td className="py-1.5 text-right">{ok === total ? percent(ok, total) : <State tone={ok === 0 ? "stop" : "hold"}>{percent(ok, total)}</State>}</td>
+                    <td className="py-1.5 text-right">{reached === 0 ? "—" : ok === reached ? percent(ok, reached) : <State tone={ok === 0 ? "stop" : "hold"}>{percent(ok, reached)}</State>}</td>
                   </tr>
                 );
               })}
@@ -69,4 +71,12 @@ export default async function Reliability({ params }: { params: Promise<{ tenant
       </Panel>
     </>
   );
+}
+
+/** Outcomes decided before any provider call. */
+const NOT_SENT = new Set(["budget_exceeded", "circuit_open", "cache_hit"]);
+
+function label(outcome: string): string {
+  const text = outcome.replaceAll("_", " ");
+  return outcome === "ok" ? "OK" : text.charAt(0).toUpperCase() + text.slice(1);
 }

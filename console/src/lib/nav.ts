@@ -44,6 +44,8 @@ export const NAV: NavGroup[] = [
   },
 ];
 
+/** Synthetic demo tenants are named "demo" or "demo-…" (scripts/seed_demo.py creates demo-synthetic). */
 export function isSynthetic(name: string | undefined): boolean {
-  return Boolean(name && name.toLowerCase().startsWith("demo"));
+  const n = name?.toLowerCase() ?? "";
+  return n === "demo" || n.startsWith("demo-");
 }

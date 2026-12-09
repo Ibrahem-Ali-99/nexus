@@ -22,3 +22,14 @@ describe("admin path allow-list", () => {
     expect(isAllowed("GET", `//evil.example/admin/v1/whoami`)).toBe(false);
   });
 });
+
+describe("synthetic tenant marker", async () => {
+  const { isSynthetic } = await import("@/lib/nav");
+  it("matches demo tenants only", () => {
+    expect(isSynthetic("demo-synthetic")).toBe(true);
+    expect(isSynthetic("demo")).toBe(true);
+    expect(isSynthetic("demographics-inc")).toBe(false);
+    expect(isSynthetic("acme")).toBe(false);
+    expect(isSynthetic(undefined)).toBe(false);
+  });
+});

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin, AdminError, currentSession } from "@/lib/admin";
+import { isSynthetic } from "@/lib/nav";
 import type { Whoami } from "@/lib/types";
 
 /** Streams a chat completion through the gateway with a server-held API key of the demo
@@ -49,6 +50,18 @@ export async function POST(request: NextRequest) {
   }
   if (body.tenant !== tenant || (who.tenant_id && who.tenant_id !== tenant)) {
     return NextResponse.json({ error: "the playground only serves its configured tenant" }, { status: 403 });
+  }
+  // Only a synthetic demo tenant may be driven from the console: a key of a real tenant,
+  // configured by mistake, must not turn the console into a way to spend that tenant's budget.
+  let detail: { name: string };
+  try {
+    detail = await admin<{ name: string }>("GET", `/admin/v1/tenants/${tenant}`, undefined, session);
+  } catch (error) {
+    if (error instanceof AdminError) return NextResponse.json({ error: "the playground tenant cannot be read" }, { status: 403 });
+    throw error;
+  }
+  if (!isSynthetic(detail.name)) {
+    return NextResponse.json({ error: "the playground serves synthetic demo tenants only" }, { status: 403 });
   }
   if (typeof body.model !== "string" || !MODEL.test(body.model)) return NextResponse.json({ error: "choose a model or route" }, { status: 422 });
   if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > MAX_PROMPT) {

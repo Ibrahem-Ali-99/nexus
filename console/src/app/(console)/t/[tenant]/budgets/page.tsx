@@ -70,14 +70,14 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
               ))}
             </ActionForm>
           ) : null}
-          <p className="mt-3 text-2xs text-graphite">An empty field removes that limit. Replicas pick up changes within the auth-cache TTL.</p>
+          <p className="mt-3 text-2xs text-graphite">An empty field removes that limit. Every gateway replica applies a change within its auth-cache interval (NEXUS_AUTH_CACHE_TTL_SECONDS, 10 seconds by default).</p>
         </Panel>
       </div>
       <Panel title="Project budgets" className="mt-4">
         {!projects.ok ? <Problem error={projects.error} what="projects" /> : (
           <table className="tabular w-full text-sm">
             <thead className="text-left text-xs text-graphite">
-              <tr><th className="py-1 font-medium">Project</th><th className="py-1 font-medium">Mode</th><th className="py-1 text-right font-medium">Spent</th><th className="py-1 text-right font-medium">Reserved</th><th className="py-1 text-right font-medium">Limit</th><th className="py-1 font-medium">State</th></tr>
+              <tr><th className="py-1 font-medium">Project</th><th className="py-1 font-medium">Mode</th><th className="py-1 text-right font-medium">Spent</th><th className="py-1 text-right font-medium">Reserved</th><th className="py-1 text-right font-medium">Limit</th><th className="py-1 pl-6 font-medium">State</th></tr>
             </thead>
             <tbody>
               {projectBudgets.map(({ p, b }) => (
@@ -89,7 +89,7 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
                       <td className="py-1.5 text-right">{usd(b.data.spent_usd, 6)}</td>
                       <td className="py-1.5 text-right">{usd(b.data.reserved_usd, 6)}</td>
                       <td className="py-1.5 text-right">{usd(b.data.limit_usd, 6)}</td>
-                      <td className="py-1.5"><BudgetState b={b.data} /></td>
+                      <td className="py-1.5 pl-6"><BudgetState b={b.data} /></td>
                     </>
                   ) : b.error.status === 404 ? (
                     <td colSpan={5} className="py-1.5 text-graphite">no budget</td>

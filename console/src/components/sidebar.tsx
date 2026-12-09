@@ -2,12 +2,27 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { NAV } from "@/lib/nav";
 
 export function Sidebar({ tenant, operator }: { tenant: string | null; operator: boolean }) {
   const path = usePathname();
+  // Below lg the navigation folds behind a button so content is on the first screen.
+  // Remembering the path it was opened on closes it again after navigating.
+  const [openOn, setOpenOn] = useState<string | null>(null);
+  const open = openOn === path;
   return (
-    <nav aria-label="Console" className="flex flex-col gap-5 text-sm">
+    <>
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls="console-nav"
+      onClick={() => setOpenOn(open ? null : path)}
+      className="mb-2 w-full rounded-md border border-rule px-2 py-1 text-left text-sm lg:hidden"
+    >
+      {open ? "Hide menu" : "Menu"}
+    </button>
+    <nav id="console-nav" aria-label="Console" className={`${open ? "flex" : "hidden"} flex-col gap-5 text-sm lg:flex`}>
       {NAV.map((group) => {
         const items = group.items.filter(
           (item) => (operator || !item.operatorOnly) && (item.scope === "platform" || tenant),
@@ -42,5 +57,6 @@ export function Sidebar({ tenant, operator }: { tenant: string | null; operator:
         );
       })}
     </nav>
+    </>
   );
 }

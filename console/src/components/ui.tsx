@@ -80,7 +80,7 @@ export function Stat({ label, value, note }: { label: string; value: ReactNode; 
 export function Problem({ error, what }: { error: AdminError; what: string }) {
   const hint =
     error.status === 403
-      ? "Your role cannot read this. Ask an operator or a tenant admin."
+      ? "Your credential is not allowed to read this: it may need another role, or it belongs to a different tenant."
       : error.status === 503
         ? "This part of the gateway is not configured or not reachable."
         : error.status === 404

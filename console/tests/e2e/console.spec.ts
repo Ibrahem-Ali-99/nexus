@@ -132,3 +132,24 @@ test.describe("tenant roles", () => {
     expect(r.status()).toBe(403);
   });
 });
+
+test.describe("robustness", () => {
+  test("every registered experiment run opens, including minimal reports", async ({ page }) => {
+    await signIn(page, "OPERATOR");
+    await page.goto("/evaluations");
+    const hrefs = await page.locator("tbody a").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute("href")!));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) {
+      const response = await page.goto(href);
+      expect(response?.status(), href).toBe(200);
+      await expect(page.getByText("This page could not be shown"), href).toHaveCount(0);
+    }
+  });
+
+  test("unknown pages get the console's not-found page", async ({ page }) => {
+    await signIn(page, "OPERATOR");
+    const response = await page.goto(`/t/${TENANT}/no-such-page`);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  });
+});

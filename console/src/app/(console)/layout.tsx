@@ -12,7 +12,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         Skip to content
       </a>
       <aside className="border-b border-rule bg-sheet px-4 py-4 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-r lg:border-b-0">
-        <Link href="/" className="mb-6 flex items-center gap-2 px-2" aria-label="NEXUS console home">
+        <Link href="/" className="mb-3 flex items-center gap-2 px-2 lg:mb-6" aria-label="NEXUS console home">
           <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
             <path d="M2 8h10l6 12h8" stroke="var(--signal)" strokeWidth="2.5" />
             <path d="M2 20h10l3-6" stroke="var(--graphite)" strokeWidth="2.5" />
