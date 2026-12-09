@@ -1,0 +1,27 @@
+== no tenant set
+   request_log 0 0
+   routing_decision 0 0
+   api_key 0 0
+   budget 0 0
+== an unknown tenant
+   SET
+   request_log 0 0
+   routing_decision 0 0
+   api_key 0 0
+   budget 0 0
+== the demo tenant
+   SET
+   request_log 7568 1
+   routing_decision 7565 1
+   api_key 6 1
+   budget 3 1
+== owner check: tenants present in the database
+   tenants visible to app role 0
+== RLS forced on tenant tables
+   api_key t t
+   audit_log t t
+   budget t t
+   request_log t t
+   routing_decision t t
+== app role privileges on audit_log
+   

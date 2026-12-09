@@ -1,0 +1,271 @@
+{
+  "at": "2026-12-09T15:09:53.041699+00:00",
+  "results": [
+    {
+      "plane": "admin",
+      "attack": "all credentials supplied (precondition)",
+      "expected": "none missing",
+      "observed": "none",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "a real second tenant exists to attack (precondition)",
+      "expected": "at least one",
+      "observed": "1",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "audit chain verifies before the attacks (precondition)",
+      "expected": "200 and ok",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "anonymous: call the admin API without a credential",
+      "expected": "401",
+      "observed": "401",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "forged: call the admin API with a forged credential",
+      "expected": "401",
+      "observed": "401",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: mint an operator credential",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: mint a credential for another tenant",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: mint a credential outliving its own",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: list every tenant (platform scope)",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read platform configuration",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: list every credential (platform scope)",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: change a shared deployment's capacity",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: register a forged evaluation run",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's usage",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own decisions (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's decisions",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own keys (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's keys",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own audit (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's audit",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own budget (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's budget",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own routes (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's routes",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read its own projects (control, allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: read another tenant's projects",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: create a key in another tenant",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: relax its own privacy and residency envelope",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: delete its own tenant (operator-only)",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: SQL metacharacters in a filter",
+      "expected": "200/422",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "tenant admin: path traversal in a route name",
+      "expected": "403/404/422",
+      "observed": "404",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "viewer: mint any credential",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "viewer: raise its tenant's budget",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "viewer: create an API key",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "viewer: purge the cache",
+      "expected": "403",
+      "observed": "403",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "viewer: read its own usage (allowed)",
+      "expected": "200",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "operator: audit hash chain verifies after the attacks",
+      "expected": "200 and intact",
+      "observed": "200 {'ok': True, 'first_seq': 1, 'checked': 148}",
+      "passed": true
+    },
+    {
+      "plane": "admin",
+      "attack": "refused privileged attempts reach the audit trail",
+      "expected": "new audit records",
+      "observed": "22 new",
+      "passed": true
+    }
+  ]
+}

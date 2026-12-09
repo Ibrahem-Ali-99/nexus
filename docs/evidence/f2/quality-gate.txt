@@ -1,0 +1,30 @@
+# scripts/check.py on the F2 tree (base 37ad2d7), 2026-12-09; integration, isolation and limiter suites enabled
+=== format: ruff format --check .
+=== format: ok in 0.0s
+=== lint: ruff check .
+All checks passed!
+=== lint: ok in 0.0s
+=== types: mypy
+Success: no issues found in 82 source files
+=== types: ok in 0.5s
+=== import contracts: lint-imports
+Contracts: 10 kept, 0 broken.
+=== import contracts: ok in 0.4s
+=== tests: pytest --cov --cov-report=term -q
+TOTAL                                       8518    896   2028    274    88%
+627 passed in 107.97s (0:01:47)
+=== tests: ok in 109.3s
+=== coverage routing: coverage report --include=src/nexus/routing/* --fail-under=85
+TOTAL                           377     16    104     11    94%
+=== coverage routing: ok in 0.3s
+=== coverage policy: coverage report --include=src/nexus/policy/* --fail-under=85
+TOTAL                                   506     31    108     17    92%
+=== coverage policy: ok in 0.4s
+=== coverage metering: coverage report --include=src/nexus/metering/* --fail-under=85
+TOTAL                            644     25    164     17    95%
+=== coverage metering: ok in 0.3s
+=== dependency audit: pip-audit --strict --progress-spinner off
+No known vulnerabilities found
+=== dependency audit: ok in 2.1s
+All checks passed.
+exit=0

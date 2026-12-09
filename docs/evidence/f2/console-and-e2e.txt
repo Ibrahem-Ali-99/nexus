@@ -1,0 +1,8 @@
+# Console checks and end-to-end suite, F2 tree, 2026-12-09
+npm run typecheck: ok
+npm run lint: ok (0 warnings)
+npm test: 11 passed
+npm run build: compiled successfully
+Playwright on the production containers (https://localhost:18443): 14 passed, 2 skipped (gallery capture)
+mobile overflow test repeated 6 times: 6 passed
+npm audit (all and --omit=dev): 0 vulnerabilities

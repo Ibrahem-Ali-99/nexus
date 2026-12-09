@@ -1,0 +1,159 @@
+{
+  "at": "2026-12-09T15:09:52.282432+00:00",
+  "results": [
+    {
+      "plane": "edge",
+      "attack": "stack reachable (precondition)",
+      "expected": "200 from /login",
+      "observed": "200",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "gateway API key supplied (precondition)",
+      "expected": "PROBE_API_KEY set",
+      "observed": "set",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "reach internal endpoint /admin/v1/whoami through the proxy",
+      "expected": "the console's HTML 404, not the gateway or admin API",
+      "observed": "404",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "reach internal endpoint /admin/v1/tenants through the proxy",
+      "expected": "the console's HTML 404, not the gateway or admin API",
+      "observed": "404",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "reach internal endpoint /metrics through the proxy",
+      "expected": "the console's HTML 404, not the gateway or admin API",
+      "observed": "404",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "reach internal endpoint /readyz through the proxy",
+      "expected": "the console's HTML 404, not the gateway or admin API",
+      "observed": "404",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "response header strict-transport-security",
+      "expected": "present",
+      "observed": "max-age=31536000",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "response header x-frame-options",
+      "expected": "present",
+      "observed": "DENY",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "response header x-content-type-options",
+      "expected": "present",
+      "observed": "nosniff",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "response header content-security-policy",
+      "expected": "present",
+      "observed": "default-src 'self'; script-src 'self' 'nonce-OTJhMWVmZjEtMWJhNS00MDY2LTkyOTEtMDU2ZjY2NmYxYWI0' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 's",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "response header referrer-policy",
+      "expected": "present",
+      "observed": "same-origin",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "server banner discloses version",
+      "expected": "no version in Server header",
+      "observed": "absent",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "chat completion without credentials",
+      "expected": "401",
+      "observed": "401",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "chat completion with a forged key",
+      "expected": "401",
+      "observed": "401",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "malformed JSON body",
+      "expected": "400 without internals",
+      "observed": "400 internals=False",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "8 MiB body with Content-Length",
+      "expected": "413",
+      "observed": "413",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "8 MiB chunked body without Content-Length",
+      "expected": "413 or closed by the server mid-upload",
+      "observed": "413",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "CL.TE request smuggling toward /admin",
+      "expected": "first request 400/401; a pipelined request is routed by the proxy (console 404), no admin content",
+      "observed": "401 Unauthorized | 404 Not Found",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "duplicate conflicting Content-Length",
+      "expected": "400",
+      "observed": "400 Bad Request",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "path-like model name",
+      "expected": "4xx, no internals",
+      "observed": "422",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "SQL metacharacters in model name",
+      "expected": "4xx, no internals",
+      "observed": "422",
+      "passed": true
+    },
+    {
+      "plane": "edge",
+      "attack": "absurd max_tokens",
+      "expected": "422 (bounded)",
+      "observed": "422",
+      "passed": true
+    }
+  ]
+}
