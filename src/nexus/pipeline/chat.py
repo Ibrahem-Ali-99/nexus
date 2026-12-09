@@ -25,6 +25,7 @@ import anyio
 from opentelemetry import trace
 
 from nexus.auth.principal import Principal
+from nexus.cache.exact import CachedResponse, ExactCache, cache_eligible
 from nexus.metering.budget import (
     BudgetLedger,
     BudgetUnavailableError,
@@ -148,6 +149,7 @@ class Prepared:
     reservation: Reservation | None = None
     slot: Slot | None = None
     deployment_slot: Slot | None = None  # AC-2 per-deployment concurrency, held to the end
+    cache_bypass: bool = False  # the client sent x-nexus-cache: bypass (CA-1)
 
 
 _T = TypeVar("_T")
@@ -248,7 +250,9 @@ class ChatPipeline:
         output_cap: int = 4096,
         ttft_timeout_seconds: float = 60.0,
         total_timeout_seconds: float = 600.0,
+        cache: ExactCache | None = None,
     ) -> None:
+        self._cache = cache
         self._budget = budget
         self._limiter = limiter
         self._health = health or HealthTracker(
@@ -791,7 +795,47 @@ class ChatPipeline:
         return adapter
 
     # Stage 7a: non-streaming ---------------------------------------------------------------
+    async def _cache_lookup(self, prepared: Prepared) -> tuple[str | None, CompletionResult | None]:
+        """CA-1: the cache key and, on a hit whose producing deployment is still eligible for
+        this request (every constraint re-checked: it must be in the current candidate list),
+        the replayed result. Never raises: the cache is an optimisation."""
+        request = prepared.request
+        if self._cache is None or not cache_eligible(
+            request.upstream_body, stream=request.stream, bypass=prepared.cache_bypass
+        ):
+            return None, None
+        principal = prepared.principal
+        key = await self._cache.key(
+            tenant_id=principal.tenant_id,
+            project_id=principal.project_id,
+            classification=str(prepared.classification),
+            requested=request.model,
+            body=request.upstream_body,
+        )
+        if key is None:
+            return None, None
+        entry = await self._cache.get(principal.tenant_id, key)
+        if entry is None:
+            return key, None
+        eligible = {d.alias: d for d in prepared.candidates or (prepared.deployment,)}
+        producer = eligible.get(entry.deployment)
+        if producer is None or str(producer.privacy_tier) != entry.tier:
+            self._metrics.cache.labels("stale").inc()
+            return key, None
+        self._metrics.cache.labels("hit").inc()
+        prepared.deployment = producer
+        prepared.decision.attempts.append({"model": producer.alias, "outcome": "cache_hit"})
+        outcome = _Outcome()
+        outcome.usage = Usage(0, 0)  # nothing was sent upstream: no tokens billed
+        outcome.ttft = time.perf_counter() - prepared.started
+        self._finish(prepared, outcome)
+        headers = _headers(prepared) | {"x-nexus-cost-usd": f"{0:.9f}", "x-nexus-cache": "hit"}
+        return key, CompletionResult(body=entry.body, headers=headers)
+
     async def complete(self, prepared: Prepared) -> CompletionResult:
+        cache_key, cached = await self._cache_lookup(prepared)
+        if cached is not None:
+            return cached
         outcome = _Outcome()
         with tracing.tracer().start_as_current_span("nexus.chat") as span:
             outcome.span = span
@@ -840,6 +884,24 @@ class ChatPipeline:
             outcome.ttft = time.perf_counter() - prepared.started
             cost = self._finish(prepared, outcome)
         headers = _headers(prepared) | {"x-nexus-cost-usd": f"{cost:.9f}"}
+        if cache_key is not None and self._cache is not None and completion.usage is not None:
+            headers["x-nexus-cache"] = "miss"
+            choice = (completion.body.get("choices") or [{}])[0]
+            # max_tokens is part of the key, so a length-capped reply is that request's exact
+            # answer; filtered or tool-call output is never cached.
+            if choice.get("finish_reason") in {"stop", "length"}:
+                deployment = prepared.deployment
+                entry = CachedResponse(
+                    body=completion.body, deployment=deployment.alias,
+                    tier=str(deployment.privacy_tier), region=deployment.region,
+                    input_tokens=completion.usage.input_tokens,
+                    output_tokens=completion.usage.output_tokens,
+                )  # fmt: skip
+                self._spawn(
+                    self._cache.put(
+                        prepared.principal.tenant_id, cache_key, entry, retention_days=None
+                    )
+                )
         return CompletionResult(body=completion.body, headers=headers)
 
     # Stage 7b: streaming -------------------------------------------------------------------

@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     control_epoch_poll_seconds: float = Field(default=2.0, gt=0, le=60)
     # The evaluation gate on route activation (ADR-025): "enforce" requires a registered,
     # passing run bound to the exact version; "off" is an explicit, audited operator choice.
+    # CA-1 exact response cache: off unless a 32-byte base64 secret is set. The TTL bound is
+    # below the shortest allowed usage retention (7 days), so entries never outlive it.
+    cache_key: SecretStr | None = Field(
+        default=None, description="Base64 secret (>= 32 bytes) for cache HMAC and encryption."
+    )
+    cache_max_ttl_seconds: int = Field(default=3600, ge=1, le=86400)
     route_activation_gate: Literal["enforce", "off"] = "enforce"
     route_gate_max_age_days: int = Field(default=30, ge=1, le=365)
     tenant_purge_grace_days: int = Field(default=30, ge=1, le=3650)

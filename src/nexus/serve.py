@@ -36,6 +36,7 @@ from nexus.api.app import (
 from nexus.auth.admin import AdminAuthenticator, KeyService
 from nexus.auth.keys import Peppers
 from nexus.auth.principal import Authenticator
+from nexus.cache.exact import ExactCache
 from nexus.config import Settings, describe, get_settings
 from nexus.governance.invalidation import Event, InvalidationBus, Kind, RedisLike
 from nexus.governance.service import Governance
@@ -219,6 +220,14 @@ async def build_runtime(settings: Settings) -> Runtime:
         max_event_bytes=settings.upstream_max_event_bytes,
         max_stream_bytes=settings.upstream_max_stream_bytes,
     )
+    cache = None
+    if settings.cache_key is not None:
+        if redis is None:
+            raise ValueError("NEXUS_CACHE_KEY needs NEXUS_REDIS_URL (the cache lives in Valkey)")
+        cache = ExactCache.from_base64(
+            redis, settings.cache_key.get_secret_value(),
+            max_ttl_seconds=settings.cache_max_ttl_seconds, metrics=metrics,
+        )  # fmt: skip
     pipeline = ChatPipeline(
         registry=registry,
         routes=routes,
@@ -246,6 +255,7 @@ async def build_runtime(settings: Settings) -> Runtime:
         output_cap=settings.default_output_cap_tokens,
         ttft_timeout_seconds=settings.upstream_ttft_timeout_seconds,
         total_timeout_seconds=settings.upstream_total_timeout_seconds,
+        cache=cache,
     )
 
     async def ready() -> bool:
@@ -294,6 +304,7 @@ async def build_runtime(settings: Settings) -> Runtime:
             ),
             key_rotation_grace=timedelta(seconds=settings.key_rotation_grace_seconds),
             configuration=lambda: describe(settings),
+            cache=cache,
             route_gate_max_age=(
                 timedelta(days=settings.route_gate_max_age_days)
                 if settings.route_activation_gate == "enforce"

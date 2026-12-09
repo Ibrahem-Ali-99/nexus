@@ -124,7 +124,14 @@ def create_gateway_app(services: GatewayServices) -> FastAPI:
                 body = parse_body(raw)
                 response = await until_disconnect(
                     request.receive,
-                    lambda: _handle(services, principal, body, request_id, started),
+                    lambda: _handle(
+                        services,
+                        principal,
+                        body,
+                        request_id,
+                        started,
+                        bypass=request.headers.get("x-nexus-cache", "").lower() == "bypass",
+                    ),
                 )
             except GatewayError as error:
                 return error_response(error, request_id)
@@ -180,10 +187,13 @@ async def _handle(
     body: object,
     request_id: uuid.UUID,
     started: float,
+    *,
+    bypass: bool = False,
 ) -> Response:
     pipeline = services.pipeline
     try:
         prepared = await pipeline.prepare(principal, body, request_id=request_id, started=started)
+        prepared.cache_bypass = bypass
     except StoreUnavailableError as error:
         log.warning("registry backend unavailable")
         raise errors.service_unavailable() from error

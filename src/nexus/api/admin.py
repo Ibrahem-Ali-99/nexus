@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus.auth.admin import AdminAuthenticator, KeyNotFoundError, KeyService, TenantNotFoundError
 from nexus.auth.principal import Authenticator
+from nexus.cache.exact import ExactCache
 from nexus.evaluation.stats import clopper_pearson
 from nexus.governance.invalidation import Event, Kind
 from nexus.governance.rbac import (
@@ -86,6 +87,7 @@ class AdminServices:
     # The evaluation gate on route activation (ADR-025): the oldest evidence accepted, or None
     # when the operator turned the gate off (NEXUS_ROUTE_ACTIVATION_GATE=off).
     route_gate_max_age: timedelta | None = None
+    cache: ExactCache | None = None  # CA-1: purged on tenant deletion and on request
 
 
 # Request models -------------------------------------------------------------------------------
@@ -455,7 +457,23 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
     async def lifecycle(tenant_id: uuid.UUID, verb: str, actor: Actor) -> dict[str, str]:
         await allow(actor, Permission.TENANT_LIFECYCLE, tenant_id)
         status = await governance().transition(actor, tenant_id, verb)
+        if verb == "delete" and services.cache is not None:
+            try:  # cached content is tenant data: remove it with the tenant (SECURITY 5)
+                await services.cache.purge(tenant_id)
+            except Exception:  # the entries still expire by TTL (at most one day)
+                log.warning("cache purge failed", exc_info=True)
         return {"status": status.value}
+
+    @app.post("/admin/v1/tenants/{tenant_id}/cache/purge")
+    async def purge_cache(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:
+        await allow(actor, Permission.TENANT_POLICY_TIGHTEN, tenant_id)
+        cache = need(services.cache, "response cache")
+        async with governance().change(
+            actor, action="cache.purge", tenant_id=tenant_id, target_type="cache",
+            target_id=str(tenant_id),
+        ) as change:  # fmt: skip
+            change.details["deleted"] = await cache.purge(tenant_id)
+        return {"deleted": change.details["deleted"]}
 
     # Explicit paths: a "/{verb}" pattern would shadow the tenant's sub-resources.
     @app.post("/admin/v1/tenants/{tenant_id}/suspend")

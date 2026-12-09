@@ -8,6 +8,7 @@ license = { text = "UNLICENSED (licence decision pending, see docs/DECISIONS.md 
 dependencies = [
     "asyncpg>=0.30",
     "certifi>=2026.11.20",
+    "cryptography>=46",
     "fastapi>=0.115",
     "httpx>=0.28",
     "numpy>=2.5.5",
@@ -158,7 +159,7 @@ source_modules = ["nexus.governance"]
 forbidden_modules = ["nexus.api", "nexus.pipeline", "nexus.serve", "nexus.providers", "nexus.routing"]
 
 [[tool.importlinter.contracts]]
-name = "store, metering and telemetry are lower layers"
+name = "store, metering, telemetry and cache are lower layers"
 type = "forbidden"
-source_modules = ["nexus.store", "nexus.metering", "nexus.telemetry"]
+source_modules = ["nexus.store", "nexus.metering", "nexus.telemetry", "nexus.cache"]
 forbidden_modules = ["nexus.api", "nexus.pipeline", "nexus.providers", "nexus.routing", "nexus.serve"]

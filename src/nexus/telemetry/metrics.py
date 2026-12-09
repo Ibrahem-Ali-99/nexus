@@ -68,6 +68,11 @@ class GatewayMetrics:
         self.shadow = Counter(
             "nexus_shadow_decisions", "Shadow policy decisions", ["outcome"], registry=r
         )
+        # CA-1 exact cache: hit | miss | store | stale (constraints no longer allow the
+        # producing model) | rejected (failed to decrypt) | error (backend down) | too_large.
+        self.cache = Counter(
+            "nexus_cache_lookups", "Exact response cache outcomes", ["outcome"], registry=r
+        )
         # M4 reliability and budget events (labels are aliases, outcomes and scopes only).
         self.attempts = Counter(
             "nexus_upstream_attempt_failures",

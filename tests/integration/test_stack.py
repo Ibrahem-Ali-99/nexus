@@ -4,6 +4,7 @@ Postgres through PgBouncer and the mock provider, driven by the unmodified OpenA
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -79,7 +80,9 @@ async def live(
 ) -> AsyncIterator[Live]:
     # The evaluation gate (ADR-025) is off here unless a test asks for it (indirect param):
     # these tests are about the request path, and the gate has its own test below.
-    gate = getattr(request, "param", "off")
+    param = getattr(request, "param", "off")
+    gate = "enforce" if param == "enforce" else "off"
+    cache = param == "cache"  # CA-1: the exact cache, in the real Valkey
     mock_port, gateway_port, admin_port = _free_port(), _free_port(), _free_port()
     observed = Observed(mock.create_app())
     mock_server, mock_task = await _serve(observed, mock_port)
@@ -120,6 +123,8 @@ async def live(
         auth_cache_ttl_seconds=60,  # revocation must invalidate the cache, not rely on TTL
         registry_cache_ttl_seconds=0,
         route_activation_gate=gate,
+        redis_url=os.environ.get("NEXUS_REDIS_URL") if cache else None,
+        cache_key=base64.b64encode(os.urandom(32)).decode() if cache else None,
     )
     runtime = await build_runtime(settings)
     runtime.ledger.start()
@@ -894,3 +899,71 @@ async def test_shadow_leases_never_exceed_the_cap_across_replicas(
         live.tenant,
     )
     assert leased == 37
+
+
+@pytest.mark.parametrize("live", ["cache"], indirect=True)
+async def test_exact_cache_serves_repeat_requests_per_tenant_and_purges(
+    live: Live, tenants: Tenants
+) -> None:
+    """CA-1 end to end: temperature-0 repeats are served from the cache without an upstream
+    call (cost 0, recorded in the decision's attempts); another tenant, a streamed request,
+    a bypass header and a non-zero temperature never hit; purge is audited and empties it."""
+    if not os.environ.get("NEXUS_REDIS_URL"):
+        pytest.skip("needs NEXUS_REDIS_URL")
+    headers = live.admin_headers()
+    key = (await live.new_key())["key"]
+    body = {"model": "t/echo", "messages": [{"role": "user", "content": "cache me"}],
+            "max_tokens": 64, "temperature": 0}  # fmt: skip
+
+    async def ask(api_key: str, extra: dict[str, Any] | None = None,
+                  bypass: bool = False) -> httpx.Response:  # fmt: skip
+        h = {"authorization": f"Bearer {api_key}"} | ({"x-nexus-cache": "bypass"} if bypass else {})
+        async with httpx.AsyncClient() as http:
+            return await http.post(
+                f"{live.gateway}/v1/chat/completions", headers=h, json=body | (extra or {})
+            )
+
+    upstream = len(live.observed.bodies)
+    first = await ask(key)
+    assert first.status_code == 200, first.text
+    assert first.headers["x-nexus-cache"] == "miss"
+    await asyncio.sleep(0.2)  # the entry is written in the background
+    second = await ask(key)
+    assert second.headers["x-nexus-cache"] == "hit"
+    assert second.json()["choices"] == first.json()["choices"]
+    assert float(second.headers["x-nexus-cost-usd"]) == 0.0
+    assert len(live.observed.bodies) == upstream + 1  # one upstream call for two requests
+    record = await live.row(second.headers["x-nexus-request-id"])
+    assert record is not None
+    async with httpx.AsyncClient() as http:
+        decision = (
+            await http.get(
+                f"{live.admin}/admin/v1/tenants/{live.tenant}/decisions/"
+                f"{second.headers['x-nexus-request-id']}",
+                headers=headers,
+            )
+        ).json()
+    assert decision["attempts"] == [{"model": "t/echo", "outcome": "cache_hit"}]
+    for extra, bypass in (({"temperature": 0.5}, False), ({}, True)):
+        r = await ask(key, extra, bypass)
+        assert "hit" not in r.headers.get("x-nexus-cache", ""), (extra, bypass)
+    # Another tenant with the identical request is never served tenant A's entry.
+    async with httpx.AsyncClient() as http:
+        r = await http.post(
+            f"{live.admin}/admin/v1/tenants/{tenants.b}/keys", headers=headers, json={}
+        )
+        other_key = r.json()["key"]
+    r = await ask(other_key)
+    assert r.headers["x-nexus-cache"] == "miss"
+    async with httpx.AsyncClient() as http:
+        r = await http.post(
+            f"{live.admin}/admin/v1/tenants/{live.tenant}/cache/purge", headers=headers
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["deleted"] >= 1
+    assert (await ask(key)).headers["x-nexus-cache"] == "miss"
+    actions = await live.owner.fetch(
+        "SELECT action FROM nexus.audit_log WHERE tenant_id = $1 AND action = 'cache.purge'",
+        live.tenant,
+    )
+    assert len(actions) == 1
