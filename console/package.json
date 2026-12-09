@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:showcase": "node showcase/build.mjs"
   },
   "dependencies": {
     "next": "16.4.6",
