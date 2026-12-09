@@ -9,6 +9,8 @@
 {
 	admin off
 	auto_https disable_redirects
+	# Certificate for clients that send no SNI (e.g. connecting to https://127.0.0.1).
+	default_sni {$NEXUS_DEFAULT_SNI:localhost}
 }
 
 {$NEXUS_SITE_ADDRESS:localhost, 127.0.0.1} {

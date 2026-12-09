@@ -147,6 +147,8 @@ services:
     environment:
       NEXUS_OWNER_DATABASE_URL: postgresql://nexus_owner:${POSTGRES_PASSWORD}@postgres:5432/nexus
       NEXUS_ADMIN_TOKEN: ${NEXUS_ADMIN_TOKEN}
+      # Run the mounted source, so the runner records (and checks) the commit that ran.
+      PYTHONPATH: /repo/src
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /repo
