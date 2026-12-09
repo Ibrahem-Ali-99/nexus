@@ -89,6 +89,7 @@ services:
 
   console-admin:
     image: nexus-console:${NEXUS_IMAGE_TAG:-local}
+    pull_policy: never   # built locally by the console service; never fetched from a registry
     network_mode: service:pod
     environment:
       PORT: "3200"
