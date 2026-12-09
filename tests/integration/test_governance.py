@@ -910,3 +910,36 @@ async def test_the_serving_role_cannot_read_evaluation_runs_or_write_shadow_poli
     async with database.tenant_transaction(tenants.a) as conn:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await conn.execute("UPDATE nexus.shadow_policy SET enabled = false")
+
+
+async def test_usage_reports_latency_percentiles_of_successful_requests_per_tenant(
+    admin: Admin, owner: asyncpg.Connection, tenants: Tenants
+) -> None:
+    key = (await admin.call("POST", f"/admin/v1/tenants/{tenants.a}/keys", json={})).json()
+    model = f"lat-{uuid.uuid4().hex[:8]}"
+    rows = [(tenants.a, "ok", float(ms)) for ms in range(10, 110, 10)]  # 10..100 ms
+    rows += [(tenants.a, "upstream_error", 5000.0), (tenants.b, "ok", 9999.0)]
+    for tenant, status, latency in rows:
+        await owner.execute(
+            "INSERT INTO nexus.request_log (id, ts, tenant_id, api_key_id, model_alias, stream, "
+            "status, http_status, latency_ms) VALUES ($1, now(), $2, $3, $4, false, $5, 200, $6)",
+            uuid.uuid4(),
+            tenant,
+            uuid.UUID(key["id"]),
+            model,
+            status,
+            latency,
+        )
+    today = datetime.now(UTC).date()
+    r = await admin.call(
+        "GET",
+        f"/admin/v1/tenants/{tenants.a}/usage",
+        params={"since": str(today), "until": str(today + timedelta(days=1)), "group": "model"},
+    )
+    assert r.status_code == 200, r.text
+    row = next(x for x in r.json()["rows"] if x["key"] == model)
+    assert row["requests"] == 11
+    assert row["errors"] == 1
+    # The error's 5 s and tenant B's row are excluded: percentiles of A's ok requests only.
+    assert row["latency_p50_ms"] == pytest.approx(55.0)
+    assert row["latency_p95_ms"] == pytest.approx(95.5)

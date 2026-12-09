@@ -683,7 +683,13 @@ class Governance:
                 "coalesce(sum(in_tokens), 0) AS input_tokens, "
                 "coalesce(sum(out_tokens), 0) AS output_tokens, "
                 "coalesce(sum(cost_usd), 0) AS cost_usd, "
-                "count(*) FILTER (WHERE usage_estimated) AS estimated "
+                "count(*) FILTER (WHERE usage_estimated) AS estimated, "
+                # Latency of successful requests only: refusals and upstream errors return
+                # early and would flatter the percentiles.
+                "percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) "
+                "FILTER (WHERE status = 'ok') AS latency_p50_ms, "
+                "percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) "
+                "FILTER (WHERE status = 'ok') AS latency_p95_ms "
                 "FROM nexus.request_log WHERE tenant_id = $1 AND ts >= $2 AND ts < $3 "
                 "GROUP BY 1 ORDER BY 1 LIMIT 1000",
                 tenant_id,
