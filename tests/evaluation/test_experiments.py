@@ -19,8 +19,10 @@ from nexus.evaluation.experiment import (
     ExperimentError,
     Outcome,
     PrecomputedExecutor,
+    Price,
     parse_config,
     require_loopback,
+    reservation_usd,
     run_experiment,
 )
 from nexus.evaluation.experiments import compare_runs, history, main, write_run
@@ -379,7 +381,7 @@ def test_endpoint_executor_scores_without_keeping_content(tmp_path: Path) -> Non
             json={
                 "model": "mock-echo",
                 "choices": [{"message": {"content": "tok0 tok1"}}],
-                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
             },
         )
 
@@ -394,7 +396,8 @@ def test_endpoint_executor_scores_without_keeping_content(tmp_path: Path) -> Non
     failed = [o for o in outcomes if o.error]
     assert [o.error for o in failed] == ["http_503"]
     ok = [o for o in outcomes if not o.error]
-    assert all(o.score == 1.0 and o.cost_usd == pytest.approx(0.002) for o in ok)
+    assert all(o.score == 1.0 and o.cost_usd == pytest.approx(0.00002) for o in ok)
+    assert json.loads(seen[0].content)["max_tokens"] == 256
     assert all(o.latency_ms is not None for o in outcomes)
     assert not any("tok1" in json.dumps(o.__dict__) for o in outcomes)
 
@@ -417,31 +420,62 @@ def test_endpoint_executor_refuses_a_run_over_its_request_budget(tmp_path: Path)
     assert calls == 0
 
 
-def test_endpoint_executor_stops_at_its_cost_budget_and_refuses_a_partial_report(
+def test_endpoint_executor_never_overshoots_its_cost_budget_under_concurrency(
     tmp_path: Path,
 ) -> None:
-    config = parse_config(_endpoint_config(max_cost_usd=0.003, concurrency=1))
-    calls = 0
+    """Reserve-then-settle: with 8 concurrent workers the realised spend stays within
+    max_cost_usd, and the stopped run produces no report."""
+    dataset = _jsonl(tmp_path, 40)
+    hold = reservation_usd(dataset.items[0].messages, 256, {"m": Price(1.0, 2.0)})
+    cap = hold * 1.5  # room for one request in flight at a time
+    config = parse_config(_endpoint_config(max_cost_usd=cap, concurrency=8, max_requests=40))
+    billed: list[float] = []
+    in_flight = peak = 0
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.001)
+        in_flight -= 1
+        billed.append((10 * 1.0 + 5 * 2.0) / 1e6)
         return httpx.Response(
             200,
             json={
                 "model": "mock-echo",
                 "choices": [{"message": {"content": "tok0"}}],
-                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
             },
         )
 
     with pytest.raises(ExperimentError, match="stopped early"):
         asyncio.run(
+            run_experiment(config, dataset, EndpointExecutor("k", httpx.MockTransport(handler)))
+        )
+    assert peak == 1
+    assert 0 < len(billed) < 40
+    assert sum(billed) <= cap
+
+
+def test_usage_beyond_the_reservation_stops_the_run(tmp_path: Path) -> None:
+    config = parse_config(_endpoint_config(concurrency=1))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "mock-echo",
+                "choices": [{"message": {"content": "x"}}],
+                "usage": {"prompt_tokens": 10_000, "completion_tokens": 5},
+            },
+        )
+
+    with pytest.raises(ExperimentError, match="usage_exceeded_reservation"):
+        asyncio.run(
             run_experiment(
-                config, _jsonl(tmp_path, 5), EndpointExecutor("k", httpx.MockTransport(handler))
+                config, _jsonl(tmp_path, 3), EndpointExecutor("k", httpx.MockTransport(handler))
             )
         )
-    assert calls == 2  # 0.002 per call: the second reaches the 0.003 cap
 
 
 def test_an_unpriced_served_model_stops_the_run(tmp_path: Path) -> None:

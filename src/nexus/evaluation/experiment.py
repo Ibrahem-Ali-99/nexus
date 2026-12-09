@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import math
 import time
 from collections.abc import Mapping, Sequence
@@ -33,7 +34,7 @@ import httpx
 import numpy as np
 
 from nexus.evaluation import evaluators
-from nexus.evaluation.suite import DatasetError, EvalDataset
+from nexus.evaluation.suite import DatasetError, DatasetItem, EvalDataset
 from nexus.routing.routes import PolicyError, RouteFeatures, RoutePolicy, decide_route, parse_policy
 from nexus.routing.strategy import Candidate
 from nexus.tiers import PrivacyTier
@@ -84,6 +85,7 @@ class Budget:
     max_cost_usd: float
     concurrency: int = 4
     timeout_seconds: float = 30.0
+    max_output_tokens: int = 256  # sent as max_tokens; part of every request's reservation
 
 
 @dataclass(frozen=True)
@@ -266,6 +268,9 @@ def parse_config(document: Mapping[str, Any]) -> ExperimentConfig:  # noqa: PLR0
             max_cost_usd=_number(raw_budget.get("max_cost_usd"), "budget.max_cost_usd"),
             concurrency=concurrency,
             timeout_seconds=_number(raw_budget.get("timeout_seconds", 30.0), "budget.timeout"),
+            max_output_tokens=_bounded_int(
+                raw_budget.get("max_output_tokens", 256), "budget.max_output_tokens", 1, 32_768
+            ),
         )
         # A loopback endpoint may still be a gateway in front of paid providers: every arm must
         # be priced so the mandatory cost budget is meaningful (an unpriced reply stops the run).
@@ -294,6 +299,31 @@ def parse_config(document: Mapping[str, Any]) -> ExperimentConfig:  # noqa: PLR0
         budget=budget,
         raw=dict(document),
     )
+
+
+def _bounded_int(value: object, what: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        msg = f"{what} must be an integer in {low}..{high}"
+        raise ExperimentError(msg)
+    return value
+
+
+PER_MESSAGE_OVERHEAD_TOKENS = 16  # chat-template tokens around each message
+
+
+def reservation_usd(
+    messages: Sequence[Mapping[str, Any]], max_output_tokens: int, prices: Mapping[str, Price]
+) -> float:
+    """The most one request can cost: every UTF-8 byte of the messages counted as a token (a
+    byte-level tokenizer never emits more tokens than bytes), template overhead per message,
+    the full ``max_tokens``, all at the dearest configured price (the endpoint may serve any
+    priced model)."""
+    prompt_bound = len(json.dumps(list(messages), ensure_ascii=False).encode()) + (
+        PER_MESSAGE_OVERHEAD_TOKENS * len(messages)
+    )
+    top_in = max(p.input_per_mtok for p in prices.values())
+    top_out = max(p.output_per_mtok for p in prices.values())
+    return (prompt_bound * top_in + max_output_tokens * top_out) / 1e6
 
 
 def require_loopback(url: str) -> None:
@@ -463,11 +493,8 @@ class EndpointExecutor:
             raise ExperimentError(msg)
         if any(not item.messages for item in dataset.items):
             raise ExperimentError(f"{dataset.ref} has items without messages")
-        spent = 0.0
-        stopped = False
+        spend = _Spend(budget.max_cost_usd)
         gate = asyncio.Semaphore(budget.concurrency)
-        lock = asyncio.Lock()
-
         async with httpx.AsyncClient(
             base_url=config.endpoint.rstrip("/"),
             timeout=budget.timeout_seconds,
@@ -478,112 +505,111 @@ class EndpointExecutor:
         ) as client:
 
             async def one(arm: Arm, index: int) -> Outcome:
-                nonlocal spent, stopped
                 item = dataset.items[index]
-                requested = arm.model or (arm.policy.name if arm.policy else "")
+                hold = reservation_usd(item.messages, budget.max_output_tokens, config.prices)
                 async with gate:
-                    if stopped:
-                        return Outcome(
-                            arm.name,
-                            item.id,
-                            item.family,
-                            None,
-                            None,
-                            False,
-                            0.0,
-                            None,
-                            "budget_exhausted",
-                        )
+                    if not await spend.reserve(hold):
+                        return _failed(arm, item, None, "budget_exhausted")
                     started = time.perf_counter()
                     try:
                         response = await client.post(
                             "/v1/chat/completions",
-                            json={"model": requested, "messages": list(item.messages)},
+                            json={
+                                "model": arm.model,
+                                "messages": list(item.messages),
+                                "max_tokens": budget.max_output_tokens,
+                            },
                         )
                     except httpx.HTTPError as error:
-                        return Outcome(
-                            arm.name,
-                            item.id,
-                            item.family,
-                            None,
-                            None,
-                            False,
-                            0.0,
-                            None,
-                            f"transport:{type(error).__name__}",
-                        )
+                        await spend.settle(hold, hold)  # it may have been served: keep it spent
+                        return _failed(arm, item, None, f"transport:{type(error).__name__}")
                     latency = (time.perf_counter() - started) * 1000.0
-                if response.status_code != httpx.codes.OK:
-                    return Outcome(
-                        arm.name,
-                        item.id,
-                        item.family,
-                        None,
-                        None,
-                        False,
-                        0.0,
-                        latency,
-                        f"http_{response.status_code}",
-                    )
-                try:
-                    body = response.json()
-                    text = str(body["choices"][0]["message"]["content"] or "")
-                    chosen = str(body.get("model") or requested)
-                    usage = body.get("usage") or {}
-                    prompt = int(usage.get("prompt_tokens", 0))
-                    completion = int(usage.get("completion_tokens", 0))
-                except (ValueError, KeyError, IndexError, TypeError):
-                    return Outcome(
-                        arm.name,
-                        item.id,
-                        item.family,
-                        None,
-                        None,
-                        False,
-                        0.0,
-                        latency,
-                        "malformed_response",
-                    )
-                price = config.prices.get(chosen)
-                if price is None:  # served by something unpriced: stop spending
-                    stopped = True
-                    return Outcome(
-                        arm.name,
-                        item.id,
-                        item.family,
-                        chosen,
-                        None,
-                        False,
-                        0.0,
-                        latency,
-                        "unpriced_model",
-                    )
-                cost = (prompt * price.input_per_mtok + completion * price.output_per_mtok) / 1e6
-                score = evaluators.evaluate(
-                    config.evaluator,
-                    config.evaluator_params,
-                    evaluators.EvalItem(item.id, item.family, item.reference, item.metadata),
-                    text,
-                )
-                async with lock:
-                    spent += cost
-                    if spent >= budget.max_cost_usd:
-                        stopped = True
-                return Outcome(
-                    arm.name,
-                    item.id,
-                    item.family,
-                    chosen,
-                    score.value,
-                    score.passed,
-                    cost,
-                    latency,
-                    None,
-                    "served",
-                )
+                return await self._score(config, arm, item, response, latency, hold, spend)
 
             tasks = [one(arm, i) for arm in config.arms for i in range(len(dataset.items))]
             return list(await asyncio.gather(*tasks))
+
+    @staticmethod
+    async def _score(  # noqa: PLR0917 (one request's settlement)
+        config: ExperimentConfig,
+        arm: Arm,
+        item: DatasetItem,
+        response: httpx.Response,
+        latency: float,
+        hold: float,
+        spend: _Spend,
+    ) -> Outcome:
+        if response.status_code != httpx.codes.OK:
+            await spend.settle(hold, 0.0)  # an error reply is not billed by the gateway
+            return _failed(arm, item, latency, f"http_{response.status_code}")
+        try:
+            body = response.json()
+            text = str(body["choices"][0]["message"]["content"] or "")
+            chosen = str(body.get("model") or arm.model)
+            usage = body.get("usage") or {}
+            prompt = int(usage.get("prompt_tokens", 0))
+            completion = int(usage.get("completion_tokens", 0))
+        except (ValueError, KeyError, IndexError, TypeError):
+            await spend.settle(hold, hold)  # unknown usage: keep the worst case as spent
+            return _failed(arm, item, latency, "malformed_response")
+        price = config.prices.get(chosen)
+        if price is None:  # served by something unpriced: stop spending
+            await spend.settle(hold, hold, stop=True)
+            return _failed(arm, item, latency, "unpriced_model", chosen)
+        cost = (prompt * price.input_per_mtok + completion * price.output_per_mtok) / 1e6
+        if cost > hold:  # the endpoint broke the bound: spend is no longer provably capped
+            await spend.settle(hold, cost, stop=True)
+            return _failed(arm, item, latency, "usage_exceeded_reservation", chosen, cost)
+        await spend.settle(hold, cost)
+        score = evaluators.evaluate(
+            config.evaluator,
+            config.evaluator_params,
+            evaluators.EvalItem(item.id, item.family, item.reference, item.metadata),
+            text,
+        )
+        return Outcome(
+            arm.name, item.id, item.family, chosen, score.value, score.passed, cost, latency,
+            None, "served",
+        )  # fmt: skip
+
+
+class _Spend:
+    """Reserve-then-settle (as the gateway's budgets do): a request is sent only when its
+    worst-case cost fits beside everything spent and everything in flight, so concurrency
+    cannot overshoot the cap. The first refusal stops the run."""
+
+    def __init__(self, cap: float) -> None:
+        self._cap = cap
+        self.spent = 0.0
+        self._reserved = 0.0
+        self._stopped = False
+        self._lock = asyncio.Lock()
+
+    async def reserve(self, hold: float) -> bool:
+        async with self._lock:
+            if not self._stopped and self.spent + self._reserved + hold > self._cap:
+                self._stopped = True
+            if self._stopped:
+                return False
+            self._reserved += hold
+            return True
+
+    async def settle(self, hold: float, actual: float, *, stop: bool = False) -> None:
+        async with self._lock:
+            self._reserved -= hold
+            self.spent += actual
+            self._stopped = self._stopped or stop
+
+
+def _failed(  # noqa: PLR0917
+    arm: Arm,
+    item: DatasetItem,
+    latency: float | None,
+    error: str,
+    chosen: str | None = None,
+    cost: float = 0.0,
+) -> Outcome:
+    return Outcome(arm.name, item.id, item.family, chosen, None, False, cost, latency, error)
 
 
 async def run_experiment(
@@ -595,7 +621,11 @@ async def run_experiment(
     if len(outcomes) != expected:  # an executor bug, never a partial report
         msg = f"executor returned {len(outcomes)} outcomes, expected {expected}"
         raise ExperimentError(msg)
-    stopped = {o.error or "" for o in outcomes} & {"budget_exhausted", "unpriced_model"}
+    stopped = {o.error or "" for o in outcomes} & {
+        "budget_exhausted",
+        "unpriced_model",
+        "usage_exceeded_reservation",
+    }
     if stopped:  # later arms would look worse only because the run stopped: no verdicts
         msg = f"the run stopped early ({', '.join(sorted(stopped))}); no report is produced"
         raise ExperimentError(msg)
