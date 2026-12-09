@@ -1,0 +1,10 @@
+[Unit]
+Description=Rebuild the NEXUS public demo data (schedule)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

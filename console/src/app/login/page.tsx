@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Logo } from "@/components/icons";
+import { publicDemo } from "@/lib/demo";
+import { DemoEntry } from "./demo-entry";
 import { SignInForm } from "./sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -10,6 +12,7 @@ export default async function LoginPage({
   searchParams: Promise<{ expired?: string }>;
 }) {
   const { expired } = await searchParams;
+  const demo = publicDemo();
   return (
     <main className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <section className="flex items-center justify-center px-6 py-12">
@@ -18,18 +21,30 @@ export default async function LoginPage({
             <Logo size={30} />
             <span className="text-base font-semibold tracking-[0.08em]">NEXUS</span>
           </div>
-          <h1 className="mt-10 text-2xl font-semibold tracking-[-0.02em]">Sign in to the console</h1>
-          <p className="mt-2 text-graphite">
-            Paste an admin credential issued with <code className="font-mono text-2xs">POST /admin/v1/credentials</code>.
-            It is kept encrypted on the console server and never reaches this browser&apos;s
-            storage or scripts.
-          </p>
+          {demo ? (
+            <>
+              <h1 className="mt-10 text-2xl font-semibold tracking-[-0.02em]">Explore the NEXUS demo</h1>
+              <p className="mt-2 text-graphite">
+                A read-only console on a synthetic tenant: generated traffic, mock models and no real
+                customer data. The playground answers from a mock provider; nothing calls a paid model.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="mt-10 text-2xl font-semibold tracking-[-0.02em]">Sign in to the console</h1>
+              <p className="mt-2 text-graphite">
+                Paste an admin credential issued with <code className="font-mono text-2xs">POST /admin/v1/credentials</code>.
+                It is kept encrypted on the console server and never reaches this browser&apos;s
+                storage or scripts.
+              </p>
+            </>
+          )}
           {expired ? (
             <p role="status" className="mt-4 rounded-md bg-hold-wash px-3 py-2 text-sm text-ink">
               Your session ended. Sign in again to continue.
             </p>
           ) : null}
-          <SignInForm />
+          {demo ? <DemoEntry /> : <SignInForm />}
         </div>
       </section>
       <aside aria-hidden="true" className="relative hidden overflow-hidden border-l border-rule bg-sheet lg:flex lg:items-center lg:justify-center">

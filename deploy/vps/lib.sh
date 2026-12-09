@@ -1,0 +1,64 @@
+# Shared settings for the deploy/vps scripts. Sourced, not executed.
+# The checkout lives at NEXUS_HOME (default /opt/nexus) and is owned by the "nexus" user.
+
+set -euo pipefail
+
+NEXUS_HOME="${NEXUS_HOME:-/opt/nexus}"
+NEXUS_PROJECT="${NEXUS_PROJECT:-nexus}"
+ENV_FILE="$NEXUS_HOME/deploy/compose/platform.env"
+STATE_DIR="$NEXUS_HOME/.deploy"   # git-ignored: deployed refs and logs
+COMPOSE=(docker compose -p "$NEXUS_PROJECT" --env-file "$ENV_FILE"
+  -f "$NEXUS_HOME/deploy/compose/docker-compose.yml"
+  -f "$NEXUS_HOME/deploy/compose/platform.yml"
+  -f "$NEXUS_HOME/deploy/compose/public-demo.yml"
+  --profile demo)
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+require_env_file() {
+  [[ -f "$ENV_FILE" ]] || die "$ENV_FILE is missing (copy platform.env.example and fill it)"
+  local mode
+  mode="$(stat -c %a "$ENV_FILE")"
+  [[ "$mode" == "600" ]] || die "$ENV_FILE must be mode 600 (is $mode)"
+  if grep -q 'CHANGE_ME' "$ENV_FILE"; then die "$ENV_FILE still contains CHANGE_ME values"; fi
+}
+
+require_clean_tree() {
+  git -C "$NEXUS_HOME" diff --quiet && git -C "$NEXUS_HOME" diff --cached --quiet \
+    || die "the checkout has local changes; deploy only clean, tagged commits"
+}
+
+# Copy KEY=value lines for the given keys from one env file into another, replacing existing
+# lines. Values are never printed.
+merge_env() {
+  local from="$1" to="$2"; shift 2
+  python3 - "$from" "$to" "$@" <<'PY'
+import os, sys
+src, dst, *keys = sys.argv[1:]
+values = {}
+for line in open(src, encoding="utf-8"):
+    if "=" in line and not line.startswith("#"):
+        k, v = line.rstrip("\n").split("=", 1)
+        if k in keys:
+            values[k] = v
+missing = [k for k in keys if k not in values]
+if missing:
+    sys.exit(f"missing in {src}: {', '.join(missing)}")
+lines = [l for l in open(dst, encoding="utf-8") if l.split("=", 1)[0] not in values]
+tmp = dst + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+    f.writelines(f"{k}={v}\n" for k, v in values.items())
+os.replace(tmp, dst)
+PY
+}
+
+public_url() {
+  local site
+  site="$(grep -E '^NEXUS_SITE_ADDRESS=' "$ENV_FILE" | cut -d= -f2- | cut -d, -f1 | tr -d ' ')"
+  local port
+  port="$(grep -E '^NEXUS_HTTPS_PORT=' "$ENV_FILE" | cut -d= -f2- || true)"
+  echo "https://${site}${port:+:$port}"
+}

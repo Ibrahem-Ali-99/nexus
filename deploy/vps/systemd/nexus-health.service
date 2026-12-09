@@ -1,0 +1,14 @@
+[Unit]
+Description=NEXUS health and exposure check
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=nexus
+Group=nexus
+WorkingDirectory=/opt/nexus
+ExecStart=/opt/nexus/deploy/vps/health.sh
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+PrivateTmp=yes

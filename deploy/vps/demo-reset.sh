@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Rebuild the public demo's synthetic data from nothing:   deploy/vps/demo-reset.sh
+# Run once after the first deploy, then daily from nexus-demo-reset.timer.
+#
+# Drops the database and limiter volumes (never the proxy's certificate volume), starts the
+# platform, seeds the demo-synthetic tenant in public-demo mode (scripts/seed_demo.py
+# --public-demo: mock deployments only, lowered limits, a fresh viewer credential, earlier ones
+# revoked with the old database), and restarts the public console on the new credential.
+# Visitors see the demo as unavailable for the few minutes this takes.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+require_env_file
+require_clean_tree
+cd "$NEXUS_HOME"
+log "demo reset: stopping the platform"
+"${COMPOSE[@]}" down --remove-orphans
+docker volume rm -f "${NEXUS_PROJECT}_pgdata" "${NEXUS_PROJECT}_valkeydata" >/dev/null
+
+log "demo reset: starting with an empty database"
+"${COMPOSE[@]}" up -d --wait --wait-timeout 300
+
+log "demo reset: seeding the synthetic tenant (public demo mode)"
+install -d -m 700 .demo
+NEXUS_SEED_USER="$(id -u):$(id -g)" "${COMPOSE[@]}" --profile seed run --rm seed \
+  python scripts/seed_demo.py --gateway http://127.0.0.1:8080 --admin http://127.0.0.1:8081 \
+  --public-demo --viewer-days 30 > "$STATE_DIR/seed-summary.json"
+merge_env .demo/secrets.env "$ENV_FILE" \
+  CONSOLE_DEMO_VIEWER_TOKEN CONSOLE_DEMO_MODELS CONSOLE_PLAYGROUND_KEY CONSOLE_PLAYGROUND_TENANT
+
+log "demo reset: restarting the consoles on the new credential"
+"${COMPOSE[@]}" up -d --wait --force-recreate console console-admin
+"$(dirname "$0")/check-public.sh" "$(public_url)"
+log "demo reset complete"

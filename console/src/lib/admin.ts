@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { publicDemo } from "./demo";
 import { isAllowed, type Method } from "./paths";
 import { open, SESSION_COOKIE, type Session } from "./session";
 
@@ -42,6 +43,9 @@ export async function admin<T>(
   session?: Session,
 ): Promise<T> {
   if (!isAllowed(method, path)) throw new AdminError(400, "path not allowed by the console");
+  // The public demo is read-only by construction: no write leaves this process, whatever the
+  // session or credential (the admin API also refuses viewer writes, independently).
+  if (publicDemo() && method !== "GET") throw new AdminError(403, "the public demo is read-only");
   const active = session ?? (await requireSession());
   let response: Response;
   try {

@@ -399,7 +399,9 @@ async def traffic(gateway: str, keys: dict[str, dict[str, str]]) -> dict[str, in
     return outcomes
 
 
-async def credentials(admin: Admin, t: str) -> dict[str, str]:
+async def credentials(
+    admin: Admin, t: str, roles: tuple[str, ...] = ("tenant_admin", "viewer"), days: int = 7
+) -> dict[str, str]:
     """Issue fresh console credentials, revoking the ones an earlier seed run issued."""
     listed = await admin.call("GET", "/admin/v1/credentials", params={"tenant_id": t})
     for c in listed.json()["credentials"]:
@@ -411,7 +413,7 @@ async def credentials(admin: Admin, t: str) -> dict[str, str]:
         if c["name"] == "demo e2e operator" and c.get("revoked_at") is None:
             await admin.call("POST", f"/admin/v1/credentials/{c['id']}/revoke")
     out = {}
-    for role in ("tenant_admin", "viewer"):
+    for role in roles:
         r = await admin.call(
             "POST",
             "/admin/v1/credentials",
@@ -419,14 +421,14 @@ async def credentials(admin: Admin, t: str) -> dict[str, str]:
                 "role": role,
                 "tenant_id": t,
                 "name": f"demo console {role}",
-                "expires_in_days": 7,
+                "expires_in_days": days,
             },
         )
         out[role] = r.json()["token"]
     return out
 
 
-async def main() -> int:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--gateway", default="http://127.0.0.1:18080")
     parser.add_argument("--admin", default="http://127.0.0.1:18081")
@@ -443,13 +445,25 @@ async def main() -> int:
         help="also issue a 1-day operator credential into the secrets file (CI end-to-end tests)",
     )
     parser.add_argument(
+        "--public-demo",
+        action="store_true",
+        help="prepare the tenant for the public read-only demo: pin it to the mock deployments, "
+        "lower its limits, and issue only a viewer credential (valid --viewer-days) for the "
+        "public console (docs/PUBLIC_DEMO.md)",
+    )
+    parser.add_argument("--viewer-days", type=int, default=30, help="public demo viewer validity")
+    parser.add_argument(
         "--history-days",
         type=int,
         default=27,
         help="days of labelled synthetic history to generate before today (0: none; needs "
         "NEXUS_DATABASE_URL, the serving role; see scripts/seed_history.py)",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+async def main() -> int:
+    args = parse_args()
     for name in ("NEXUS_OWNER_DATABASE_URL", "NEXUS_ADMIN_TOKEN"):
         if not os.environ.get(name):
             print(f"{name} is required", file=sys.stderr)
@@ -480,8 +494,18 @@ async def main() -> int:
             )
         finally:
             await db.close()
-    tokens = await credentials(admin, t)
-    extra = {}
+    extra: dict[str, str] = {}
+    if args.public_demo:
+        if not 1 <= args.viewer_days <= 90:
+            print("--viewer-days must be between 1 and 90", file=sys.stderr)
+            return 2
+        await public_demo(admin, t)
+        tokens = await credentials(admin, t, roles=("viewer",), days=args.viewer_days)
+        extra["CONSOLE_DEMO_VIEWER_TOKEN"] = tokens["viewer"]
+        extra["CONSOLE_DEMO_MODELS"] = ",".join(PUBLIC_DEMO_MODELS)
+        summary["public_demo"] = {"models": PUBLIC_DEMO_MODELS, "limits": PUBLIC_DEMO_LIMITS}
+    else:
+        tokens = await credentials(admin, t)
     if args.operator_credential:
         r = await admin.call(
             "POST",
@@ -493,8 +517,14 @@ async def main() -> int:
         args.secrets,
         {
             "DEMO_TENANT_ID": t,
-            "DEMO_TENANT_ADMIN_CREDENTIAL": tokens["tenant_admin"],
-            "DEMO_VIEWER_CREDENTIAL": tokens["viewer"],
+            **(
+                {}
+                if args.public_demo
+                else {
+                    "DEMO_TENANT_ADMIN_CREDENTIAL": tokens["tenant_admin"],
+                    "DEMO_VIEWER_CREDENTIAL": tokens["viewer"],
+                }
+            ),
             # The console playground's server-held key: a key of the demo tenant only.
             "CONSOLE_PLAYGROUND_TENANT": t,
             "CONSOLE_PLAYGROUND_KEY": state["keys"]["support"]["key"],
@@ -507,6 +537,21 @@ async def main() -> int:
     print(f"\nConsole credentials and the playground key were written to {path}.")
     print("Owner-only on POSIX; on Windows the file inherits the folder's ACL.")
     return 0
+
+
+# Public demo: what visitors may name in the playground (the live route and two mock
+# deployments that answer), and the tenant's limits; the gateway enforces both independently.
+PUBLIC_DEMO_MODELS = ["support", "demo/fast-eu", "demo/private-local"]
+PUBLIC_DEMO_LIMITS = {"requests_per_minute": 120, "max_concurrency": 8}
+
+
+async def public_demo(admin: Admin, t: str) -> None:
+    """Pin the demo tenant to the seeded mock deployments and lower its limits. Runs after the
+    seed traffic, which needs the higher limits. The allow-list is enforced by the gateway on
+    every attempt (ADR-013): even a route edited to name another model cannot reach it."""
+    base = f"/admin/v1/tenants/{t}"
+    await admin.call("PUT", f"{base}/allowed-models", json={"allowed_models": list(DEPLOYMENTS)})
+    await admin.call("PUT", f"{base}/limits", json=PUBLIC_DEMO_LIMITS)
 
 
 def write_secrets(path: Path, values: dict[str, str]) -> Path:
