@@ -301,6 +301,27 @@ class RouteStore:
             raise RouteNotFoundError(name)
         self.invalidate(tenant_id)
 
+    async def names(self, tenant_id: uuid.UUID) -> list[dict[str, object]]:
+        """Every route of the tenant: version count, latest version and the active one."""
+        async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
+            rows = await conn.fetch(
+                "SELECT r.name, count(*) AS versions, max(r.version) AS latest, "
+                "max(r.created_at) AS updated_at, a.version AS active_version "
+                "FROM nexus.route AS r LEFT JOIN nexus.route_active AS a "
+                "ON a.tenant_id = r.tenant_id AND a.name = r.name "
+                "GROUP BY r.name, a.version ORDER BY r.name LIMIT 1000"
+            )
+        return [
+            {
+                "name": r["name"],
+                "versions": r["versions"],
+                "latest": r["latest"],
+                "active_version": r["active_version"],
+                "updated_at": r["updated_at"].isoformat(),
+            }
+            for r in rows
+        ]
+
     async def versions(self, tenant_id: uuid.UUID, name: str) -> list[RouteVersion]:
         async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
             rows = await conn.fetch(

@@ -28,7 +28,7 @@ export default async function Overview({ params }: { params: Promise<{ tenant: s
       />
       {byDay.ok ? <Totals usage={byDay.data} days={range.all} budget={budget.ok ? budget.data : null} /> : <Problem error={byDay.error} what="usage" />}
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
-        <Panel title="Requests by model" aside={`${range.since} to ${range.until}`}>
+        <Panel title="Requests by model" aside={`${range.since} to ${range.last}`}>
           {byModel.ok ? <ModelTable usage={byModel.data} /> : <Problem error={byModel.error} what="usage by model" />}
         </Panel>
         <Panel title="How requests were routed" aside="latest 200 decisions">

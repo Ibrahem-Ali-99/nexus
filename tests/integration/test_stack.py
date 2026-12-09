@@ -1010,6 +1010,17 @@ async def test_console_read_endpoints_are_role_and_tenant_scoped(
         assert {"api_key_id": key["id"], "requests_per_minute": 50}.items() <= next(
             row for row in limits.json()["limits"] if row["api_key_id"] == key["id"]
         ).items()
-        for path in ("models", "limits"):
+        r = await http.post(
+            f"/admin/v1/tenants/{live.tenant}/routes",
+            headers=headers,
+            json={"name": "listed", "definition": {"strategy": "static", "candidates": ["t/echo"]}},
+        )
+        assert r.status_code == 201, r.text
+        routes = await http.get(f"/admin/v1/tenants/{live.tenant}/routes", headers=viewer)
+        assert routes.status_code == 200
+        listed_route = next(x for x in routes.json()["routes"] if x["name"] == "listed")
+        assert listed_route["versions"] == 1
+        assert listed_route["active_version"] is None
+        for path in ("models", "limits", "routes"):
             denied = await http.get(f"/admin/v1/tenants/{live.tenant}/{path}", headers=other)
             assert denied.status_code == 403, path

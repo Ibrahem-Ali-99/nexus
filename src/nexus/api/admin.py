@@ -895,6 +895,11 @@ def create_admin_app(services: AdminServices) -> FastAPI:  # noqa: PLR0915 (endp
             raise HTTPException(status_code=404, detail="tenant not found") from error
         return {"name": policy.name, "version": policy.version, "active": body.activate}
 
+    @app.get("/admin/v1/tenants/{tenant_id}/routes")
+    async def list_routes(tenant_id: uuid.UUID, actor: Actor = Authenticated) -> dict[str, Any]:
+        await allow(actor, Permission.ROUTE_READ, tenant_id)
+        return {"routes": await need(services.routes, "route store").names(tenant_id)}
+
     @app.get("/admin/v1/tenants/{tenant_id}/routes/{name:path}")
     async def get_route(
         tenant_id: uuid.UUID, name: str, actor: Actor = Authenticated

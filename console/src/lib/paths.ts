@@ -16,7 +16,7 @@ const ALLOWED: Record<"GET" | "POST" | "PUT" | "DELETE", RegExp[]> = {
     /^\/admin\/v1\/evaluations\/compare\?.*$/,
     new RegExp(`^/admin/v1/tenants/${ID}$`),
     new RegExp(
-      `^/admin/v1/tenants/${ID}/(projects|keys|budget|limits|models|shadow-policies|decisions|usage|audit)(\?.*)?$`,
+      `^/admin/v1/tenants/${ID}/(projects|keys|budget|limits|models|shadow-policies|decisions|usage|audit)(\\?.*)?$`,
     ),
     new RegExp(`^/admin/v1/tenants/${ID}/decisions/${ID}$`),
     new RegExp(`^/admin/v1/tenants/${ID}/routes/${NAME}$`),
