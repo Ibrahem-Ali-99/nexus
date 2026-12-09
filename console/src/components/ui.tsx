@@ -136,7 +136,7 @@ export function Kpi({
 export function Hint({ text }: { text: string }) {
   return (
     <span className="nx-tip inline-flex">
-      <button type="button" aria-label={text} className="rounded-full text-faint hover:text-graphite">
+      <button type="button" aria-label={text} className="-m-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-faint hover:text-graphite">
         <Icon name="info" size={13} />
       </button>
       <span role="tooltip" aria-hidden="true">

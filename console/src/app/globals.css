@@ -209,12 +209,17 @@ body {
   }
 }
 
+html {
+  scroll-padding-top: 4.5rem;
+}
+
 /* Accessible tooltip: shown on hover and on keyboard focus of its trigger. */
 .nx-tip {
   position: relative;
 }
 .nx-tip > [role="tooltip"] {
-  pointer-events: none;
+  /* Hidden tooltips take no layout, so one near the edge never widens a phone's page. */
+  display: none;
   position: absolute;
   z-index: 50;
   left: 50%;
@@ -222,7 +227,7 @@ body {
   translate: -50% 2px;
   opacity: 0;
   width: max-content;
-  max-width: 260px;
+  max-width: min(260px, 70vw);
   border-radius: 6px;
   background: var(--ink);
   color: var(--paper);
@@ -241,8 +246,21 @@ body {
 }
 .nx-tip:hover > [role="tooltip"],
 .nx-tip:focus-within > [role="tooltip"] {
+  display: block;
   opacity: 1;
   translate: -50% 0;
+}
+/* An invisible bridge over the gap, so the pointer can move from the trigger onto the tooltip. */
+.nx-tip > [role="tooltip"]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 -8px 0;
+}
+.nx-tip[data-side="right"] > [role="tooltip"]::after {
+  inset: 0 100% 0 -10px;
+}
+.nx-tip[data-dismissed] > [role="tooltip"] {
+  display: none;
 }
 .nx-tip[data-side="right"]:hover > [role="tooltip"],
 .nx-tip[data-side="right"]:focus-within > [role="tooltip"] {

@@ -2,9 +2,34 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { NAV } from "@/lib/nav";
+
+/**
+ * Escape dismisses any open tooltip (WCAG 1.4.13); it shows again once the pointer or focus
+ * leaves and returns. Mounted once, with the console's navigation.
+ */
+function useTooltipDismissal(): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      document.querySelectorAll(".nx-tip:hover, .nx-tip:focus-within").forEach((t) => t.setAttribute("data-dismissed", ""));
+    };
+    const reset = (e: Event) => {
+      const tip = (e.target as Element | null)?.closest?.(".nx-tip");
+      tip?.removeAttribute("data-dismissed");
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mouseout", reset);
+    document.addEventListener("focusout", reset);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mouseout", reset);
+      document.removeEventListener("focusout", reset);
+    };
+  }, []);
+}
 
 export function Sidebar({ tenant, operator }: { tenant: string | null; operator: boolean }) {
   const path = usePathname();
@@ -13,6 +38,7 @@ export function Sidebar({ tenant, operator }: { tenant: string | null; operator:
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === path;
   const button = useRef<HTMLButtonElement>(null);
+  useTooltipDismissal();
   return (
     <>
       <button

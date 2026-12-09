@@ -200,6 +200,9 @@ export function ColumnChart({ title, labels, series, unit, height = 200, tick = 
                     onMouseEnter={() => setActive(i)}
                     onFocus={() => setActive(i)}
                     onBlur={() => setActive(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setActive(null);
+                    }}
                     className="outline-none focus-visible:stroke-signal"
                     strokeWidth={1.5}
                   />
@@ -268,6 +271,7 @@ export function LineChart({ title, labels, series, unit, height = 200, tick = is
             onKeyDown={(e) => {
               if (e.key === "ArrowRight") setActive((a) => Math.min((a ?? -1) + 1, labels.length - 1));
               if (e.key === "ArrowLeft") setActive((a) => Math.max((a ?? labels.length) - 1, 0));
+              if (e.key === "Escape") setActive(null);
             }}
             onBlur={() => setActive(null)}
             className="block overflow-visible rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-signal"
@@ -290,6 +294,7 @@ export function LineChart({ title, labels, series, unit, height = 200, tick = is
         ) : (
           <div style={{ height }} />
         )}
+        <p className="sr-only" aria-live="polite">{active === null ? "" : `${labels[active]}: ${series.map((s) => `${s.label} ${s.values[active] === null ? "no data" : format(s.values[active]!)}`).join(", ")}`}</p>
         {active !== null && width > 0 ? (
           <Tooltip
             x={x(active)}
