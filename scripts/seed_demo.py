@@ -442,6 +442,13 @@ async def main() -> int:
         action="store_true",
         help="also issue a 1-day operator credential into the secrets file (CI end-to-end tests)",
     )
+    parser.add_argument(
+        "--history-days",
+        type=int,
+        default=27,
+        help="days of labelled synthetic history to generate before today (0: none; needs "
+        "NEXUS_DATABASE_URL, the serving role; see scripts/seed_history.py)",
+    )
     args = parser.parse_args()
     for name in ("NEXUS_OWNER_DATABASE_URL", "NEXUS_ADMIN_TOKEN"):
         if not os.environ.get(name):
@@ -462,6 +469,17 @@ async def main() -> int:
         )
         await shadow(admin, t)
     summary["traffic"] = await traffic(args.gateway, state["keys"])
+    if args.history_days and os.environ.get("NEXUS_DATABASE_URL"):
+        import seed_history  # noqa: PLC0415 (a sibling script, imported only when used)
+        from nexus.store.db import Database  # noqa: PLC0415
+
+        db = await Database.connect(os.environ["NEXUS_DATABASE_URL"], max_size=4)
+        try:
+            summary["history"] = await seed_history.backfill(
+                db, uuid.UUID(t), days=args.history_days, seed=7
+            )
+        finally:
+            await db.close()
     tokens = await credentials(admin, t)
     extra = {}
     if args.operator_credential:

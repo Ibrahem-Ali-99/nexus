@@ -160,6 +160,8 @@ services:
     environment:
       NEXUS_OWNER_DATABASE_URL: postgresql://nexus_owner:${POSTGRES_PASSWORD}@postgres:5432/nexus
       NEXUS_ADMIN_TOKEN: ${NEXUS_ADMIN_TOKEN}
+      # The serving role, for the labelled synthetic history (scripts/seed_history.py).
+      NEXUS_DATABASE_URL: postgresql://nexus_app:${NEXUS_APP_DB_PASSWORD}@pgbouncer:5432/nexus
       # Run the mounted source, so the runner records (and checks) the commit that ran.
       PYTHONPATH: /repo/src
       GIT_CONFIG_COUNT: "1"
