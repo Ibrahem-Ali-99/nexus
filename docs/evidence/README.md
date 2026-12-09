@@ -29,3 +29,7 @@ prefixes, and the configuration page shows secrets only as "configured".
 
 `before-after/` pairs the pre-redesign gallery (commit 0d998bd) with the current one for the
 main pages, rendered by `console/scripts/before-after.mjs`.
+
+Commit identifiers were rewritten once, before publication, to replace the author e-mail with a
+GitHub noreply address; files are unchanged. Artefacts record the original identifiers:
+[COMMIT_MAP.md](COMMIT_MAP.md) maps each to its published commit.
