@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+/* NEXUS "switchyard" tokens (docs/FRONTEND_SPEC.md §5). Colour is reserved for state. */
+@theme {
+  --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-graphite: var(--graphite);
+  --color-rule: var(--rule);
+  --color-signal: var(--signal);
+  --color-signal-wash: var(--signal-wash);
+  --color-pass: var(--pass);
+  --color-hold: var(--hold);
+  --color-stop: var(--stop);
+  --color-synthetic: var(--synthetic);
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.1875rem;
+  --text-xl: 1.4375rem;
+  --text-2xl: 1.75rem;
+}
+
+:root {
+  --paper: #f3f5f4;
+  --sheet: #ffffff;
+  --ink: #16232b;
+  --graphite: #56656d;
+  --rule: #d5dddf;
+  --signal: #1f5fad;
+  --signal-wash: #e6eef8;
+  --pass: #16794f;
+  --hold: #9a5b00;
+  --stop: #b3261e;
+  --synthetic: #6b4fa0;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #0e1417;
+  --sheet: #151d21;
+  --ink: #e3eaec;
+  --graphite: #93a3aa;
+  --rule: #26333a;
+  --signal: #7aaef0;
+  --signal-wash: #1a2a3d;
+  --pass: #4fc28a;
+  --hold: #e3a646;
+  --stop: #f2867e;
+  --synthetic: #b9a2e6;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0e1417;
+    --sheet: #151d21;
+    --ink: #e3eaec;
+    --graphite: #93a3aa;
+    --rule: #26333a;
+    --signal: #7aaef0;
+    --signal-wash: #1a2a3d;
+    --pass: #4fc28a;
+    --hold: #e3a646;
+    --stop: #f2867e;
+    --synthetic: #b9a2e6;
+    color-scheme: dark;
+  }
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+body {
+  font-family: var(--font-sans);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

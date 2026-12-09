@@ -1,0 +1,456 @@
+"""Seed the labelled demo environment (Part D): a synthetic tenant with real traffic.
+
+Everything here runs locally against the mock provider; nothing calls a paid API. The tenant is
+named ``demo-synthetic`` and the console marks every page of it as synthetic. Numbers it
+produces describe the mock, not any real model, and are never MEASURED benchmark results.
+
+What it creates (idempotent; re-running reuses the tenant and adds more traffic):
+
+* ``demo/*`` deployments on the mock (operator-owned rows, like the registry seed), chosen so
+  that the constraint filter has something to show: a region outside the tenant's residency,
+  a public-tier model excluded for restricted requests, an unpriced model, a small context
+  window, and a deployment that always fails (503) so fallback is visible;
+* the tenant, two projects, API keys, budgets (hard and soft), rate limits;
+* three evaluation runs executed through the demo gateway with the M7 runner, registered,
+  and used as activation evidence (ADR-025): route ``support`` v1 and v2 are activated on
+  passing evidence; v3 (always-failing) is refused on its regression;
+* a shadow policy, cache-eligible repeats, a rate-limited burst and a budget stop;
+* tenant-admin and viewer credentials for the console (printed once, valid 7 days).
+
+Prerequisites: the migrated Compose stack, the mock provider on 127.0.0.1:9100
+(``python -m nexus.providers.mock --port 9100``) and the gateway with the activation gate on,
+started with the same environment. A clean git tree (the runner refuses dirty trees).
+
+    uv run --env-file <env> python scripts/seed_demo.py \\
+        --gateway http://127.0.0.1:18080 --admin http://127.0.0.1:18081
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO_DIR = ROOT / ".demo"  # git-ignored: demo run artefacts never mix with benchmarks/results
+TENANT = "demo-synthetic"
+MOCK = "http://127.0.0.1:9100/v1"
+MANIFEST = ROOT / "benchmarks/datasets/mock-smoke-v1/manifest.json"
+
+# alias: (upstream, tier, region, context window, capabilities, price in/out per Mtok or None)
+DEPLOYMENTS: dict[str, tuple[str, str, str, int, list[str], tuple[str, str] | None]] = {
+    "demo/private-local": (
+        "mock-echo:tokens=4",
+        "restricted",
+        "local",
+        32768,
+        ["tools"],
+        ("1.00", "2.00"),
+    ),
+    "demo/fast-eu": ("mock-echo:tokens=4", "public", "eu", 4096, [], ("0.20", "0.80")),
+    "demo/premium-us": (
+        "mock-echo:tokens=4,ttft=60",
+        "public",
+        "us",
+        131072,
+        ["tools"],
+        ("3.00", "15.00"),
+    ),
+    "demo/flaky-local": (
+        "mock-echo:status=503",
+        "restricted",
+        "local",
+        32768,
+        ["tools"],
+        ("0.50", "1.00"),
+    ),
+    "demo/unpriced-local": ("mock-echo:tokens=4", "restricted", "local", 32768, [], None),
+}
+PRICES = {
+    a: {"input_per_mtok": float(p[0]), "output_per_mtok": float(p[1])}
+    for a, (_, _, _, _, _, p) in DEPLOYMENTS.items()
+    if p
+}
+ALL = list(DEPLOYMENTS)
+
+ROUTE_V1 = {"strategy": "static", "candidates": ["demo/private-local"]}
+ROUTE_V2 = {"strategy": "cheapest", "candidates": ALL}
+ROUTE_V3 = {"strategy": "static", "candidates": ["demo/flaky-local"]}
+
+
+class Admin:
+    def __init__(self, base: str, token: str) -> None:
+        self.http = httpx.AsyncClient(
+            base_url=base, headers={"authorization": f"Bearer {token}"}, timeout=30
+        )
+
+    async def call(
+        self,
+        method: str,
+        path: str,
+        ok: tuple[int, ...] = (200, 201, 204),
+        **kw: Any,  # noqa: ANN401
+    ) -> httpx.Response:
+        r = await self.http.request(method, path, **kw)
+        if r.status_code not in ok:
+            msg = f"{method} {path}: {r.status_code} {r.text[:300]}"
+            raise SystemExit(msg)
+        return r
+
+
+async def deployments(owner: asyncpg.Connection) -> None:
+    for alias, (upstream, tier, region, window, caps, price) in DEPLOYMENTS.items():
+        row = await owner.fetchrow(
+            "SELECT id FROM nexus.model_deployment WHERE tenant_id IS NULL AND alias = $1", alias
+        )
+        if row is not None:
+            continue
+        deployment_id = uuid.uuid4()
+        await owner.execute(
+            "INSERT INTO nexus.model_deployment (id, tenant_id, alias, provider, upstream_model, "
+            "endpoint, privacy_tier, tier_attested_by, region, context_window, max_output_tokens, "
+            "capabilities, allow_private_network) VALUES ($1, NULL, $2, 'openai_compatible', $3, "
+            "$4, $5, 'demo seed (local mock, no egress)', $6, $7, 1024, $8, true)",
+            deployment_id,
+            alias,
+            upstream,
+            MOCK,
+            tier,
+            region,
+            window,
+            caps,
+        )
+        if price is not None:
+            await owner.execute(
+                "INSERT INTO nexus.price (deployment_id, effective_from, input_per_mtok, "
+                "output_per_mtok) VALUES ($1, now() - interval '1 day', $2::numeric, $3::numeric)",
+                deployment_id,
+                price[0],
+                price[1],
+            )
+
+
+async def tenant(admin: Admin) -> str:
+    listing = (await admin.call("GET", "/admin/v1/tenants?limit=200")).json()["tenants"]
+    found = next((t for t in listing if t["name"] == TENANT and t["status"] == "active"), None)
+    if found is not None:
+        return str(found["id"])
+    r = await admin.call(
+        "POST",
+        "/admin/v1/tenants",
+        json={"name": TENANT, "classification_floor": "public", "allowed_regions": ["eu", "local"]},
+    )
+    return str(r.json()["id"])
+
+
+async def setup(admin: Admin, t: str) -> dict[str, Any]:
+    base = f"/admin/v1/tenants/{t}"
+    projects = {
+        p["name"]: p["id"] for p in (await admin.call("GET", f"{base}/projects")).json()["projects"]
+    }
+    for name in ("support-assistant", "analytics-batch", "evaluation"):
+        if name not in projects:
+            projects[name] = (
+                await admin.call("POST", f"{base}/projects", json={"name": name})
+            ).json()["id"]
+
+    async def key(project: str, **extra: Any) -> dict[str, str]:  # noqa: ANN401
+        r = await admin.call("POST", f"{base}/keys", json={"project_id": projects[project]} | extra)
+        return {"id": str(r.json()["id"]), "key": str(r.json()["key"])}
+
+    keys = {
+        "support": await key("support-assistant"),
+        "restricted": await key("support-assistant", classification_floor="restricted"),
+        "analytics": await key("analytics-batch"),
+        "burst": await key("analytics-batch"),
+        "tight": await key("analytics-batch"),
+        "eval": await key("evaluation"),
+    }
+    await admin.call("PUT", f"{base}/budget", json={"limit_usd": "2.00", "mode": "hard"})
+    await admin.call(
+        "PUT",
+        f"{base}/projects/{projects['analytics-batch']}/budget",
+        json={"limit_usd": "0.0002", "mode": "soft", "soft_alert_ratio": "0.5"},
+    )
+    await admin.call(
+        "PUT",
+        f"{base}/keys/{keys['tight']['id']}/budget",
+        json={"limit_usd": "0.00005", "mode": "hard"},
+    )
+    await admin.call(
+        "PUT", f"{base}/limits", json={"requests_per_minute": 600, "max_concurrency": 32}
+    )
+    await admin.call(
+        "PUT", f"{base}/keys/{keys['burst']['id']}/limits", json={"requests_per_minute": 5}
+    )
+    return {"projects": projects, "keys": keys}
+
+
+def run_experiment(
+    name: str, arms: list[dict[str, Any]], baseline: str, gateway: str, eval_key: str
+) -> dict[str, Any]:
+    """Runs the M7 runner through the demo gateway and returns {report, provenance}."""
+    DEMO_DIR.mkdir(exist_ok=True)
+    config = {
+        "name": name,
+        "dataset": "mock-smoke@v1",
+        "evaluator": {"name": "exact_match"},
+        "executor": "endpoint",
+        "endpoint": gateway,
+        "budget": {
+            "max_requests": 400,
+            "max_cost_usd": 0.5,
+            "concurrency": 4,
+            "timeout_seconds": 10,
+        },
+        "prices": PRICES,
+        "arms": arms,
+        "baseline": baseline,
+        "seed": 20261209,
+        "resamples": 1000,
+        "thresholds": {"max_quality_drop": 0.02, "max_error_rate": 0.10},
+    }
+    path = DEMO_DIR / f"{name}.json"
+    path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    results = DEMO_DIR / "results"
+    before = set(results.glob("*")) if results.exists() else set()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "nexus.evaluation.experiments",
+            "run",
+            str(path),
+            "--manifest",
+            str(MANIFEST),
+            "--results-dir",
+            str(results),
+        ],
+        check=False,
+        env=os.environ | {"NEXUS_EVAL_API_KEY": eval_key},
+        cwd=ROOT,
+    )
+    created = sorted(set(results.glob("*")) - before)
+    if not created:
+        msg = f"experiment {name} produced no run directory"
+        raise SystemExit(msg)
+    run = created[-1]
+    return {
+        "report": json.loads((run / "report.json").read_text(encoding="utf-8")),
+        "provenance": json.loads((run / "provenance.json").read_text(encoding="utf-8")),
+    }
+
+
+async def register(admin: Admin, run: dict[str, Any]) -> str:
+    r = await admin.call("POST", "/admin/v1/evaluations/runs", ok=(201, 409), json=run)
+    return str(run["provenance"]["run_id"]) if r.status_code == 409 else str(r.json()["run_id"])
+
+
+async def routes_and_gate(admin: Admin, t: str, gateway: str, eval_key: str) -> dict[str, Any]:
+    base = f"/admin/v1/tenants/{t}"
+    existing = await admin.call("GET", f"{base}/routes/support", ok=(200, 404))
+    if existing.status_code == 200 and any(v["active"] for v in existing.json()["versions"]):
+        return {"skipped": "route support already active"}
+    reference = {"name": "reference", "model": "demo/private-local"}
+    run_a = await register(
+        admin,
+        run_experiment(
+            "demo-support-v1",
+            [reference, {"name": "static-private", "route": ROUTE_V1}],
+            "reference",
+            gateway,
+            eval_key,
+        ),
+    )
+    await admin.call(
+        "POST",
+        f"{base}/routes",
+        json={
+            "name": "support",
+            "definition": ROUTE_V1,
+            "activate": True,
+            "evaluation_run_id": run_a,
+        },
+    )
+    run_b = await register(
+        admin,
+        run_experiment(
+            "demo-support-v2",
+            [{"name": "current", "route": ROUTE_V1}, {"name": "cheapest-all", "route": ROUTE_V2}],
+            "current",
+            gateway,
+            eval_key,
+        ),
+    )
+    await admin.call(
+        "POST",
+        f"{base}/routes",
+        json={
+            "name": "support",
+            "definition": ROUTE_V2,
+            "activate": True,
+            "evaluation_run_id": run_b,
+        },
+    )
+    run_c = await register(
+        admin,
+        run_experiment(
+            "demo-support-v3",
+            [{"name": "current", "route": ROUTE_V2}, {"name": "flaky-only", "route": ROUTE_V3}],
+            "current",
+            gateway,
+            eval_key,
+        ),
+    )
+    created = await admin.call(
+        "POST", f"{base}/routes", json={"name": "support", "definition": ROUTE_V3}
+    )
+    refused = await admin.call(
+        "POST",
+        f"{base}/routes/support/activate",
+        ok=(409,),
+        json={"version": created.json()["version"], "evaluation_run_id": run_c},
+    )
+    return {"runs": [run_a, run_b, run_c], "v3_refused": refused.json()["detail"]}
+
+
+async def shadow(admin: Admin, t: str) -> None:
+    base = f"/admin/v1/tenants/{t}"
+    listing = (await admin.call("GET", f"{base}/shadow-policies")).json()
+    if any(s["name"] == "private-only" for s in listing["shadow_policies"]):
+        return
+    await admin.call(
+        "POST",
+        f"{base}/shadow-policies",
+        json={
+            "name": "private-only",
+            "target_route": "support",
+            "definition": ROUTE_V1,
+            "sample_rate": 0.5,
+            "max_decisions": 500,
+            "expires_in_days": 14,
+        },
+    )
+
+
+async def traffic(gateway: str, keys: dict[str, dict[str, str]]) -> dict[str, int]:
+    outcomes: dict[str, int] = {}
+
+    async def send(key: str, body: dict[str, Any]) -> None:
+        async with httpx.AsyncClient(timeout=30) as http:
+            r = await http.post(
+                f"{gateway}/v1/chat/completions",
+                headers={"authorization": f"Bearer {keys[key]['key']}"},
+                json=body,
+            )
+        label = f"{key}:{r.status_code}"
+        outcomes[label] = outcomes.get(label, 0) + 1
+
+    def chat(model: str, text: str, **extra: Any) -> dict[str, Any]:  # noqa: ANN401
+        return {
+            "model": model,
+            "messages": [{"role": "user", "content": text}],
+            "max_tokens": 16,
+        } | extra
+
+    jobs = []
+    for i in range(24):  # the active route: cheapest eligible, fallback past the failing one
+        jobs.append(send("support", chat("support", f"Demo support question {i}.")))
+    for i in range(12):  # restricted data: public-tier and foreign-region models drop out
+        jobs.append(
+            send(
+                "restricted",
+                chat(
+                    "support", f"Restricted case note {i}.", nexus={"classification": "restricted"}
+                ),
+            )
+        )
+    for i in range(6):  # a tool request: models without the capability drop out
+        jobs.append(
+            send(
+                "support",
+                chat(
+                    "support",
+                    f"Look up order {i}.",
+                    tools=[
+                        {
+                            "type": "function",
+                            "function": {"name": "lookup", "parameters": {"type": "object"}},
+                        }
+                    ],
+                ),
+            )
+        )
+    for i in range(8):  # direct model requests, incl. one outside the tenant's regions
+        jobs.append(send("analytics", chat(ALL[i % len(ALL)], f"Batch row {i}.")))
+    for _ in range(6):  # identical temperature-0 requests: cache hits when the cache is on
+        jobs.append(send("analytics", chat("demo/private-local", "Cached summary.", temperature=0)))
+    await asyncio.gather(*jobs)
+    for i in range(8):  # a burst past the key's 5 requests/minute
+        await send("burst", chat("demo/fast-eu", f"Burst {i}."))
+    for i in range(6):  # a key with a tiny hard budget
+        await send("tight", chat("demo/private-local", f"Budgeted {i}."))
+    return outcomes
+
+
+async def credentials(admin: Admin, t: str) -> dict[str, str]:
+    out = {}
+    for role in ("tenant_admin", "viewer"):
+        r = await admin.call(
+            "POST",
+            "/admin/v1/credentials",
+            json={
+                "role": role,
+                "tenant_id": t,
+                "name": f"demo console {role}",
+                "expires_in_days": 7,
+            },
+        )
+        out[role] = r.json()["token"]
+    return out
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--gateway", default="http://127.0.0.1:18080")
+    parser.add_argument("--admin", default="http://127.0.0.1:18081")
+    parser.add_argument("--traffic-only", action="store_true")
+    args = parser.parse_args()
+    for name in ("NEXUS_OWNER_DATABASE_URL", "NEXUS_ADMIN_TOKEN"):
+        if not os.environ.get(name):
+            print(f"{name} is required", file=sys.stderr)
+            return 2
+    admin = Admin(args.admin, os.environ["NEXUS_ADMIN_TOKEN"])
+    owner = await asyncpg.connect(os.environ["NEXUS_OWNER_DATABASE_URL"])
+    try:
+        await deployments(owner)
+    finally:
+        await owner.close()
+    t = await tenant(admin)
+    state = await setup(admin, t)
+    summary: dict[str, Any] = {"tenant_id": t, "synthetic": True}
+    if not args.traffic_only:
+        summary["gate"] = await routes_and_gate(
+            admin, t, args.gateway, state["keys"]["eval"]["key"]
+        )
+        await shadow(admin, t)
+    summary["traffic"] = await traffic(args.gateway, state["keys"])
+    tokens = await credentials(admin, t)
+    print(json.dumps(summary, indent=2))
+    print("\nConsole credentials (shown once, valid 7 days; keep them out of the repository):")
+    for role, token in tokens.items():
+        print(f"  {role}: {token}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
