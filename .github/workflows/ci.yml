@@ -29,8 +29,40 @@ jobs:
           enable-cache: true
       - name: Install locked dependencies
         run: uv sync --locked
-      - name: Quality gate (format, lint, types, import contracts, tests, audit)
+      - name: Generate throwaway secrets (never printed)
+        if: runner.os == 'Linux'
+        run: |
+          python3 - <<'PY'
+          import os, secrets
+          h = lambda: secrets.token_hex(32)
+          owner, app, admin = h(), h(), h()
+          values = {
+              "POSTGRES_PASSWORD": owner, "NEXUS_APP_DB_PASSWORD": app,
+              "NEXUS_ADMIN_DB_PASSWORD": admin, "GRAFANA_ADMIN_PASSWORD": h(),
+              "NEXUS_OWNER_DATABASE_URL": f"postgres://nexus_owner:{owner}@127.0.0.1:5432/nexus",
+              "NEXUS_DATABASE_URL": f"postgres://nexus_app:{app}@127.0.0.1:6432/nexus",
+              "NEXUS_DIRECT_APP_DATABASE_URL": f"postgres://nexus_app:{app}@127.0.0.1:5432/nexus",
+              "NEXUS_ADMIN_DATABASE_URL": f"postgres://nexus_admin:{admin}@127.0.0.1:5432/nexus",
+              "NEXUS_REDIS_URL": "redis://127.0.0.1:6379/0",
+              "NEXUS_REQUIRE_INTEGRATION": "1",
+          }
+          with open("ci.env", "w") as f:
+              f.writelines(f"{k}={v}\n" for k, v in values.items())
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.writelines(f"{k}={v}\n" for k, v in values.items())
+          PY
+          chmod 600 ci.env
+      - name: Start the datastores and migrate (integration and isolation suites)
+        if: runner.os == 'Linux'
+        run: |
+          docker compose --env-file ci.env -f deploy/compose/docker-compose.yml up -d --wait --wait-timeout 300 postgres pgbouncer valkey
+          uv run python -m nexus.store.migrate
+      - name: Quality gate with integration suites (format, lint, types, contracts, tests, coverage, audit)
+        if: runner.os == 'Linux'
         run: uv run python scripts/check.py
+      - name: Quality gate, unit suites (no Linux containers on Windows runners)
+        if: runner.os == 'Windows'
+        run: uv run python scripts/check.py --unit-only
 
   secrets:
     runs-on: ubuntu-latest
@@ -58,6 +90,7 @@ jobs:
       - name: Stack starts healthy
         env:
           POSTGRES_PASSWORD: ci-only-not-secret
+          NEXUS_APP_DB_PASSWORD: ci-only-not-secret-app
           GRAFANA_ADMIN_PASSWORD: ci-only-not-secret
         run: |
           docker compose -f deploy/compose/docker-compose.yml up -d --wait --wait-timeout 300

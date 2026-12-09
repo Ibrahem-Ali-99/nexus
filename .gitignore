@@ -47,3 +47,6 @@ deploy/compose/platform.env
 
 # Assistant instruction file (kept locally, not published)
 CLAUDE.md
+
+# CI throwaway secrets
+ci.env
