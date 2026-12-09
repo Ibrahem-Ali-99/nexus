@@ -18,6 +18,7 @@ excluded.
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [What it does](#what-it-does)
 - [Architecture](#architecture)
 - [Quick start: the complete platform in containers](#quick-start-the-complete-platform-in-containers)
@@ -26,6 +27,16 @@ excluded.
 - [Measured results](#measured-results)
 - [Development](#development)
 - [Documentation map](#documentation-map)
+
+## Screenshots
+
+All screenshots show the labelled synthetic demo tenant, captured from the production containers.
+
+| Overview | Regression gate |
+|---|---|
+| ![Overview dashboard](docs/evidence/screenshots/overview/overview.png) | ![Evaluation run with the regression gate](docs/evidence/screenshots/evaluate/experiment-run.png) |
+| **Dark theme** | **Mobile** |
+| ![Overview in the dark theme](docs/evidence/screenshots/overview/overview-dark.png) | ![Overview on a phone](docs/evidence/screenshots/overview/overview-mobile.png) |
 
 ## What it does
 
@@ -256,3 +267,8 @@ platform from an empty database. Offline experiments are in [benchmarks/README.m
 | [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) | Milestones and what is authorised |
 
 Licence: not yet decided (see `U-06` in [docs/DECISIONS.md](docs/DECISIONS.md)); all rights reserved until then.
+Third-party attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Security reports:
+[SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes:
+[CHANGELOG.md](CHANGELOG.md). Release audit and standards self-assessment:
+[docs/RELEASE_AUDIT.md](docs/RELEASE_AUDIT.md), [docs/STANDARDS_ASSESSMENT.md](docs/STANDARDS_ASSESSMENT.md);
+SBOMs: [sbom/](sbom/).

@@ -1,0 +1,419 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "nexus-console@0.1.0",
+  "documentNamespace": "http://spdx.org/spdxdocs/nexus-console-0.1.0-203181bb-d64b-4b85-8eab-b332043070b3",
+  "creationInfo": {
+    "created": "2026-12-09T14:52:16.569Z",
+    "creators": [
+      "Tool: npm/cli-11.20.0"
+    ]
+  },
+  "documentDescribes": [
+    "SPDXRef-Package-nexus-console-0.1.0"
+  ],
+  "packages": [
+    {
+      "name": "nexus-console",
+      "SPDXID": "SPDXRef-Package-nexus-console-0.1.0",
+      "versionInfo": "0.1.0",
+      "packageFileName": "",
+      "primaryPackagePurpose": "LIBRARY",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/nexus-console@0.1.0"
+        }
+      ]
+    },
+    {
+      "name": "@img/colour",
+      "SPDXID": "SPDXRef-Package-img.colour-1.1.0",
+      "versionInfo": "1.1.0",
+      "packageFileName": "node_modules/@img/colour",
+      "description": "The ESM-only 'color' package made compatible for use with CommonJS runtimes",
+      "downloadLocation": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40img/colour@1.1.0"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "4ddefaabb8f9ee8fed2d57604bbe3a7180117d2cb193c8847d1c5ec0bf61e0e3336216d6e1301ca69974993e1ecaa5dd761e8bfe3c2833be66a3b8b16bfa4279"
+        }
+      ]
+    },
+    {
+      "name": "@img/sharp-win32-x64",
+      "SPDXID": "SPDXRef-Package-img.sharp-win32-x64-0.35.6",
+      "versionInfo": "0.35.6",
+      "packageFileName": "node_modules/@img/sharp-win32-x64",
+      "description": "Prebuilt sharp for use with Windows x64",
+      "downloadLocation": "https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.35.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://sharp.pixelplumbing.com",
+      "licenseDeclared": "Apache-2.0 AND LGPL-3.0-or-later",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40img/sharp-win32-x64@0.35.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "1148036e6a2baf82d8c065c7c618a855a7771e40aede4155bae0f3210a842ab93a5f0382c5710882a41c84c759a737dbd6b9d62dafe30e50b664b539873eb335"
+        }
+      ]
+    },
+    {
+      "name": "@next/env",
+      "SPDXID": "SPDXRef-Package-next.env-16.4.6",
+      "versionInfo": "16.4.6",
+      "packageFileName": "node_modules/@next/env",
+      "description": "Next.js dotenv file loading",
+      "downloadLocation": "https://registry.npmjs.org/@next/env/-/env-16.4.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40next/env@16.4.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "4ae9c18c9eadfa806d79c4b77538dd56e32152880fe700ffbeb18be4456e418335892e0ee6294be751e4889dec3e33334478820a1bebe1d6da4896d1ec5de5c4"
+        }
+      ]
+    },
+    {
+      "name": "@next/swc-win32-x64-msvc",
+      "SPDXID": "SPDXRef-Package-next.swc-win32-x64-msvc-16.4.6",
+      "versionInfo": "16.4.6",
+      "packageFileName": "node_modules/@next/swc-win32-x64-msvc",
+      "downloadLocation": "https://registry.npmjs.org/@next/swc-win32-x64-msvc/-/swc-win32-x64-msvc-16.4.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40next/swc-win32-x64-msvc@16.4.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "dd91b5e7fe5621d95342c204bdcf6c3d34d22f95c5ae52e49482a67c5e1fc2c0e7a0086ee8d7010d7b24de66c6c4dca8e9a54b1067b1f9f1c2bf631a858edaf6"
+        }
+      ]
+    },
+    {
+      "name": "@swc/helpers",
+      "SPDXID": "SPDXRef-Package-swc.helpers-0.5.23",
+      "versionInfo": "0.5.23",
+      "packageFileName": "node_modules/@swc/helpers",
+      "description": "External helpers for the swc project.",
+      "downloadLocation": "https://registry.npmjs.org/@swc/helpers/-/helpers-0.5.23.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://swc.rs",
+      "licenseDeclared": "Apache-2.0",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40swc/helpers@0.5.23"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "e654ac30e4d751178f8250dfbee01052a9067a4f47836924b0e61acb69b4f9747ef9bd8d5982ffe2c5b2baf54122cf282a725ac64762f7085a2ffb2a375dda7f"
+        }
+      ]
+    },
+    {
+      "name": "client-only",
+      "SPDXID": "SPDXRef-Package-client-only-0.0.1",
+      "versionInfo": "0.0.1",
+      "packageFileName": "node_modules/client-only",
+      "description": "This is a marker package to indicate that a module can only be used in Client Components.",
+      "downloadLocation": "https://registry.npmjs.org/client-only/-/client-only-0.0.1.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://reactjs.org/",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/client-only@0.0.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "215dcebb48d233366b777a59e3c9cb913f4303b020d699cfcda8908695bb73745b72aab3bf3cd5bbe2fc81fa8ca7ff08336310b528aa682c6badc7eef08f2b30"
+        }
+      ]
+    },
+    {
+      "name": "next",
+      "SPDXID": "SPDXRef-Package-next-16.4.6",
+      "versionInfo": "16.4.6",
+      "packageFileName": "node_modules/next",
+      "description": "The React Framework",
+      "downloadLocation": "https://registry.npmjs.org/next/-/next-16.4.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://nextjs.org",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/next@16.4.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "4192626216992c9328d8aa64406408c2f99defd595b0059e608539e786bc77bcc0ad2dec8bf211cb7941355febb58844ef4a0bc1d2d884f0172cfc7c1f0730b4"
+        }
+      ]
+    },
+    {
+      "name": "postcss",
+      "SPDXID": "SPDXRef-Package-postcss-8.5.23",
+      "versionInfo": "8.5.23",
+      "packageFileName": "node_modules/next/node_modules/postcss",
+      "description": "Tool for transforming styles with JS plugins",
+      "downloadLocation": "https://registry.npmjs.org/postcss/-/postcss-8.5.23.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://postcss.org/",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/postcss@8.5.23"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "839d39f3acebe1b666c0589395f94cbbc1346c34dbe48e607abb60c002a6b1d5254d022166dba7cd4943d564b3c1c5563e8015a6cac0eaf95f083ee85ef47082"
+        }
+      ]
+    },
+    {
+      "name": "server-only",
+      "SPDXID": "SPDXRef-Package-server-only-0.0.1",
+      "versionInfo": "0.0.1",
+      "packageFileName": "node_modules/server-only",
+      "description": "This is a marker package to indicate that a module can only be used in Server Components.",
+      "downloadLocation": "https://registry.npmjs.org/server-only/-/server-only-0.0.1.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://reactjs.org/",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/server-only@0.0.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "a9ea4cc7627101ae638dfcf11bbf723cfabef01b854e81ddd619bb908f99e3302ad5fb5088fec77313210c322dadbb7055e2e0fdc6362672a7adc1649a2b3034"
+        }
+      ]
+    },
+    {
+      "name": "sharp",
+      "SPDXID": "SPDXRef-Package-sharp-0.35.6",
+      "versionInfo": "0.35.6",
+      "packageFileName": "node_modules/sharp",
+      "description": "High performance Node.js image processing, the fastest module to resize JPEG, PNG, WebP, GIF, AVIF and TIFF images",
+      "downloadLocation": "https://registry.npmjs.org/sharp/-/sharp-0.35.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://sharp.pixelplumbing.com",
+      "licenseDeclared": "Apache-2.0",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/sharp@0.35.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "e8c4f1dbf0622ad288aa6606e3d468be36b0f694a4fc233cc380f2ea03023c52b0f99a4afe2730209427106964233091f874b86ab501cf134ceac13d0a037278"
+        }
+      ]
+    },
+    {
+      "name": "semver",
+      "SPDXID": "SPDXRef-Package-semver-7.8.6",
+      "versionInfo": "7.8.6",
+      "packageFileName": "node_modules/sharp/node_modules/semver",
+      "description": "The semantic version parser used by npm.",
+      "downloadLocation": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/semver@7.8.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "f65a52494e0c972de6aedaeec0bb3578b2bafa0cdbcea78117044d8c88c4fbd2ee0e959d61cb6b4254377a3d489608bb8249e9b134673e82cff03a421ea1c827"
+        }
+      ]
+    },
+    {
+      "name": "styled-jsx",
+      "SPDXID": "SPDXRef-Package-styled-jsx-5.1.6",
+      "versionInfo": "5.1.6",
+      "packageFileName": "node_modules/styled-jsx",
+      "description": "Full CSS support for JSX without compromises",
+      "downloadLocation": "https://registry.npmjs.org/styled-jsx/-/styled-jsx-5.1.6.tgz",
+      "filesAnalyzed": false,
+      "homepage": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/styled-jsx@5.1.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "a925720d378ca2d76f418a0758b346c111491c2fa2f99bdd051628b0e1600be5a0d6fc787eb376fd11bf340ed262aaaf28d2dfdfd3f62d2440da9bba9f45d864"
+        }
+      ]
+    },
+    {
+      "name": "tslib",
+      "SPDXID": "SPDXRef-Package-tslib-2.9.1",
+      "versionInfo": "2.9.1",
+      "packageFileName": "node_modules/tslib",
+      "description": "Runtime library for TypeScript helper functions",
+      "downloadLocation": "https://registry.npmjs.org/tslib/-/tslib-2.9.1.tgz",
+      "filesAnalyzed": false,
+      "homepage": "https://www.typescriptlang.org/",
+      "licenseDeclared": "0BSD",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/tslib@2.9.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA512",
+          "checksumValue": "6b8531f552ae20c1ec392ec435b12aea12b66466084f6ed1b65d04e1e0fd2aac3184a89078c644ffdc5bdc8758c166923b220140b1318508170d3628882c6758"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relatedSpdxElement": "SPDXRef-Package-nexus-console-0.1.0",
+      "relationshipType": "DESCRIBES"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-next-16.4.6",
+      "relatedSpdxElement": "SPDXRef-Package-nexus-console-0.1.0",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-server-only-0.0.1",
+      "relatedSpdxElement": "SPDXRef-Package-nexus-console-0.1.0",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tslib-2.9.1",
+      "relatedSpdxElement": "SPDXRef-Package-swc.helpers-0.5.23",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-next.env-16.4.6",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-swc.helpers-0.5.23",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-postcss-8.5.23",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-styled-jsx-5.1.6",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-sharp-0.35.6",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-next.swc-win32-x64-msvc-16.4.6",
+      "relatedSpdxElement": "SPDXRef-Package-next-16.4.6",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-img.colour-1.1.0",
+      "relatedSpdxElement": "SPDXRef-Package-sharp-0.35.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-semver-7.8.6",
+      "relatedSpdxElement": "SPDXRef-Package-sharp-0.35.6",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-img.sharp-win32-x64-0.35.6",
+      "relatedSpdxElement": "SPDXRef-Package-sharp-0.35.6",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-client-only-0.0.1",
+      "relatedSpdxElement": "SPDXRef-Package-styled-jsx-5.1.6",
+      "relationshipType": "DEPENDENCY_OF"
+    }
+  ]
+}

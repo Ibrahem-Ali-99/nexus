@@ -16,7 +16,7 @@ STEPS: list[tuple[str, list[str]]] = [
     ("types", ["mypy"]),
     ("import contracts", ["lint-imports"]),
     ("tests", ["pytest", "--cov", "--cov-report=term", "-q"]),
-    # A11 / CLAUDE.md: >= 85 % line coverage on each of the core packages.
+    # A11 / CONTRIBUTING: >= 85 % line coverage on each of the core packages.
     *(
         (
             f"coverage {package}",
