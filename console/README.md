@@ -6,6 +6,8 @@ Admin credentials never reach the browser. You sign in by pasting an admin crede
 
 ## Run the demo locally
 
+The simplest way is the containerised platform: see [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md#the-demo-tenant). The steps below run the console from source against a gateway started with `uv`.
+
 Nothing here calls a paid provider: every model is the local mock.
 
 1. Start the Compose stack and migrate it (see the main README), with `NEXUS_REDIS_URL` set.
@@ -21,7 +23,7 @@ Nothing here calls a paid provider: every model is the local mock.
    ```powershell
    uv run --env-file <env> python scripts/seed_demo.py
    ```
-   It prints the tenant id, what it activated and refused, and a tenant-admin and a viewer credential (valid 7 days). Keep them out of the repository.
+   It prints the tenant id and what it activated and refused. The tenant-admin and viewer credentials (valid 7 days) and the playground key go to `.demo/secrets.env`: owner-only, git-ignored and never printed.
 5. Configure and start the console:
    ```powershell
    cd console; npm ci; Copy-Item .env.example .env.local
@@ -34,7 +36,7 @@ Nothing here calls a paid provider: every model is the local mock.
    ```powershell
    npm run dev
    ```
-   Open http://127.0.0.1:3100 and sign in with one of the printed credentials, or with an operator credential.
+   Open http://127.0.0.1:3100 and sign in with a credential from `.demo/secrets.env`, or with an operator credential.
 
 ### What the demo shows
 

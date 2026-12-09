@@ -200,6 +200,14 @@ M1 and M2 run in parallel. If either gate fails, M5 is skipped; MVP ships with c
 
 **Not in M3a (by design):** fallbacks, retries, budgets and circuit state (M4); shadow mode and sampled full records with health snapshots (M5/M7); learned routing (disabled; gate G1 failed).
 
+### Backend completion and console (2026-12-09)
+
+Gated route activation (ADR-025), bounded executor spend, the strict shadow cap, the exact cache (ADR-026), the Anthropic and Gemini adapters (ADR-027), Grafana dashboards, and the management console as a server-side BFF (ADR-028) with a synthetic demo tenant. Evidence: the console's Playwright suite (axe, roles, tenant confinement, gate refusal, streaming) and the backend quality gate.
+
+### F1 — Release readiness (2026-12-09)
+
+Containers for the gateway and the console (non-root, digest-pinned bases), a Compose platform with an HTTPS reverse proxy and health-ordered start-up, CI jobs for the console, the images and full-stack end-to-end tests, a fresh-checkout install on an empty database, a backup/restore drill on the containerised stack, runbooks ([DEPLOYMENT.md](DEPLOYMENT.md), [OPERATIONS.md](OPERATIONS.md)), screenshots by module in `docs/evidence/screenshots/`, and the README, case study and demo script. **Not included:** OIDC/MFA (documented as absent), public deployment, repository publication.
+
 ## 4. Definition of done (every milestone)
 - Acceptance criteria demonstrated by automated tests or reproducible scripts.
 - Lint, types, import contracts, tests, isolation suite and security scans pass.

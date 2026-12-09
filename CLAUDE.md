@@ -4,7 +4,7 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 
 ## Current phase
 
-**M0, M2, M2b (gate G1: FAIL), M1 (gateway vertical slice), M1 hardening, M3a (constraint routing and decision records), M4 (reliability and budgets) with its hardening pass, M6 (multi-tenant governance) with its follow-up, and M7 (evaluation, regression gate and shadow mode, 2026-12-08) are complete; no further milestone is authorised.** Learned routing stays disabled in production. Do not start M3b, M5, the dashboard/frontend or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
+**M0, M2, M2b (gate G1: FAIL), M1 (gateway vertical slice), M1 hardening, M3a (constraint routing and decision records), M4 (reliability and budgets) with its hardening pass, M6 (multi-tenant governance) with its follow-up, M7 (evaluation, regression gate and shadow mode, 2026-12-08), the backend completion pass and management console (2026-12-09) and F1 (release readiness: containers, CI, runbooks, documentation, 2026-12-09) are complete; no further milestone is authorised. Repository publication and external deployment await the owner's authorisation.** Learned routing stays disabled in production. Do not start M3b, M5 or later milestones, provision infrastructure, spend money, call paid model APIs, create remote repositories or push until the project owner explicitly authorises it (see [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md)).
 
 ## Document map
 
@@ -49,4 +49,6 @@ NEXUS is a self-hostable LLM gateway whose core contribution is a constraint-awa
 - `uv run --env-file <env> python scripts/bench_overhead.py`: the pre-registered M1 overhead benchmark (refuses dirty trees; writes `benchmarks/results/m1-overhead-*`).
 - `uv run python -m nexus.evaluation.experiments run|compare|history`: M7 experiments (refuses dirty trees; exit 3 on regression; the endpoint executor needs `NEXUS_EVAL_API_KEY` and a loopback endpoint).
 - `uv run --env-file <env> python scripts/backup_restore_drill.py`: local backup/restore drill (OP-2).
+- Containerised platform: `docker compose --env-file deploy/compose/platform.env -f deploy/compose/docker-compose.yml -f deploy/compose/platform.yml up -d --build --wait` (profiles `demo`, `seed`; see docs/DEPLOYMENT.md).
+- Console: `cd console && npm ci && npm run typecheck && npm run lint && npm test && npm run build`; `npm run e2e` against a live stack (E2E_* variables).
 - `uv run python scripts/fetch_autobench.py` then `uv run python -m nexus.evaluation.m2b`: fetch the second suite and run the pre-registered M2b experiments (both suites; suite 1 must reproduce the committed M2 run exactly).

@@ -271,3 +271,40 @@ All costs are **estimates** with assumptions stated; verify current cloud pricin
 | Tenant eval generation | `N_items × N_models × (avg_in × p_in + avg_out × p_out)` + judge cost | e.g. 1,000 items × 5 models — compute with current price sheet before running |
 
 LLM provider spend dominates any real deployment; NEXUS infrastructure cost is small relative to it, which is exactly why routing quality matters more than gateway micro-optimisation beyond NF-1.
+
+## Deployment view (F1, 2026-12-09)
+
+The containerised platform (`deploy/compose/platform.yml`, [DEPLOYMENT.md](DEPLOYMENT.md)) keeps the admin plane on loopback by sharing one network namespace between the gateway, the console and Prometheus:
+
+```mermaid
+flowchart TB
+    subgraph host [Host: only 127.0.0.1 published by default]
+        proxy[proxy: Caddy :443 to host :8443]
+        subgraph pod [pod network namespace]
+            gw[gateway :8080 data plane]
+            adm[admin API + /metrics 127.0.0.1:8081]
+            con[console :3100]
+            prom[prometheus :9090]
+            mock[mock :9100, demo profile]
+        end
+        mig[migrate, one-shot]
+        pg[(postgres)]
+        pgb[(pgbouncer)]
+        vk[(valkey)]
+        graf[grafana]
+        otel[otel-collector]
+    end
+    proxy -->|/v1/*| gw
+    proxy -->|other paths| con
+    con --> adm
+    prom --> adm
+    gw --> pgb --> pg
+    adm --> pg
+    gw --> vk
+    mig --> pg
+    graf --> prom
+    gw --> otel
+```
+
+A pause-style `pod` container owns the namespace, so any member restarts independently. The console is a server-side BFF (ADR-028): browsers hold only an encrypted session cookie, and every admin call carries the signed-in user's own credential to the admin API, which remains the authority on permissions.
+
