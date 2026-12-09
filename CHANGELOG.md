@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Static console showcase for GitHub Pages (docs/SHOWCASE.md): the production console rendered
+  over a recorded snapshot of the synthetic tenant, with simulated actions and playground and a
+  permanent "no live backend" banner. Built by `npm run build:showcase` without changing
+  `console/src/`; CI builds it on every pull request; publishing is a manual workflow.
+
 ## [0.2.0] - 2026-12-09 (pre-release)
 
 Public demonstration release: everything needed to run a read-only, anonymous NEXUS demo on one

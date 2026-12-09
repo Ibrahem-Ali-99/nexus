@@ -124,6 +124,10 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+      # The static showcase is built from src/ with text transforms that must each match once:
+      # a console change that breaks them fails here, not on the next Pages publish.
+      - name: Static showcase build
+        run: npm run build:showcase
 
   images:
     runs-on: ubuntu-latest
