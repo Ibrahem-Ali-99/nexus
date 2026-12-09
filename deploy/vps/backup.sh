@@ -9,7 +9,8 @@ set -euo pipefail
 
 label="${1:-daily}"
 [[ "$label" =~ ^[a-z-]+$ ]] || die "label must be lower-case letters and dashes"
-dir=/var/backups/nexus
+dir="$BACKUP_DIR"
+mkdir -p "$dir" && chmod 700 "$dir"
 out="$dir/nexus-$label-$(date -u +%Y%m%dT%H%M%SZ).dump"
 umask 077
 "${COMPOSE[@]}" exec -T postgres pg_dump -U nexus_owner -d nexus -Fc > "$out.part"

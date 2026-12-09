@@ -7,6 +7,7 @@ NEXUS_HOME="${NEXUS_HOME:-/opt/nexus}"
 NEXUS_PROJECT="${NEXUS_PROJECT:-nexus}"
 ENV_FILE="$NEXUS_HOME/deploy/compose/platform.env"
 STATE_DIR="$NEXUS_HOME/.deploy"   # git-ignored: deployed refs and logs
+BACKUP_DIR="${NEXUS_BACKUP_DIR:-/var/backups/nexus}"
 # Images are tagged with the commit they were built from, so every script runs the images of
 # the checked-out release, never a stale or foreign "local" tag. deploy.sh builds them.
 NEXUS_IMAGE_TAG="${NEXUS_IMAGE_TAG:-$(git -C "$NEXUS_HOME" rev-parse --short=12 HEAD)}"

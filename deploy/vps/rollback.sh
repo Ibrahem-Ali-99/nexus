@@ -16,8 +16,8 @@ git -C "$NEXUS_HOME" -c advice.detachedHead=false checkout --quiet "$previous"
 NEXUS_IMAGE_TAG="$(git -C "$NEXUS_HOME" rev-parse --short=12 "$previous")"; export NEXUS_IMAGE_TAG
 
 if [[ "${1:-}" == "--restore-db" ]]; then
-  dump="$(ls -1t /var/backups/nexus/nexus-pre-deploy-*.dump 2>/dev/null | head -1)"
-  [[ -n "$dump" ]] || die "no pre-deploy dump in /var/backups/nexus"
+  dump="$(ls -1t "$BACKUP_DIR"/nexus-pre-deploy-*.dump 2>/dev/null | head -1)"
+  [[ -n "$dump" ]] || die "no pre-deploy dump in $BACKUP_DIR"
   log "restoring $dump"
   "${COMPOSE[@]}" stop gateway console console-admin mock
   "${COMPOSE[@]}" exec -T postgres pg_restore -U nexus_owner -d nexus --clean --if-exists \
