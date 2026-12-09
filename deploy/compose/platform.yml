@@ -46,11 +46,12 @@ services:
     restart: "no"
 
   # Owns the shared network namespace; DNS names "gateway" and "prometheus" resolve to it.
-  # Members share this namespace; `restart: true` on their pod dependency makes Compose
-  # restart them whenever it recreates the pod (for example after a gateway image rebuild),
-  # so none is left in a stale namespace.
+  # Members share this namespace. The holder runs the plain, digest-pinned Python base (the
+  # gateway image's own base), not the gateway image, so rebuilding the gateway never recreates
+  # it; `restart: true` on the members' pod dependency covers a recreation all the same.
   pod:
-    <<: *gateway-image
+    image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+    user: "65534:65534"
     command: ["python", "-c", "import signal; signal.pause()"]
     init: true
     networks:
