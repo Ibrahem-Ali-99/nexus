@@ -1,0 +1,19 @@
+2026-12-09T16:38:05Z deploying e9acbe3 (e9acbe3a10041fa4f82563f3779e04f64daef368), last good 9dcc5d489a230799457b51bc9ec7dedc158e4de0
+2026-12-09T16:38:07Z backup written: <backup-dir>/nexus-pre-deploy-20261209T163806Z.dump (1159971 bytes)
+ok    demo entry page (200)
+ok    gateway API not public (refused at the proxy)
+ok    model list not public (refused at the proxy)
+ok    admin API not routed (refused at the proxy)
+ok    metrics not routed (refused at the proxy)
+ok    readiness not routed (refused at the proxy)
+ok    Grafana not routed (refused at the proxy)
+ok    Prometheus not routed (refused at the proxy)
+ok    oversized body refused (413)
+ok    playground needs a demo session (401)
+ok    header strict-transport-security
+ok    header x-frame-options
+ok    header content-security-policy
+ok    header x-content-type-options
+ok    no Server header
+ok    anonymous demo session opens and reads the demo tenant
+2026-12-09T16:41:00Z deployed e9acbe3

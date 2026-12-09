@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin, AdminError, currentSession } from "@/lib/admin";
+import { clientAddress, DEMO_SESSION_KIND, demoConfig, playgroundGate, playgroundLimiter, publicDemo } from "@/lib/demo";
 import { isSynthetic } from "@/lib/nav";
 import type { Whoami } from "@/lib/types";
 
@@ -30,6 +31,11 @@ export async function POST(request: NextRequest) {
   }
   const session = await currentSession();
   if (!session) return NextResponse.json({ error: "sign in first" }, { status: 401 });
+  // Public demo: count the request before any admin API or gateway work, so refused requests
+  // cost nothing upstream.
+  if (publicDemo() && !playgroundLimiter.take(clientAddress(request.headers))) {
+    return NextResponse.json({ error: "too many requests: try again in a minute" }, { status: 429, headers: { "retry-after": "60" } });
+  }
   // The cookie alone is not proof: a revoked credential must stop working here too.
   let who: Whoami;
   try {
@@ -38,7 +44,20 @@ export async function POST(request: NextRequest) {
     if (error instanceof AdminError) return NextResponse.json({ error: "your credential is no longer valid" }, { status: 401 });
     throw error;
   }
-  if (who.role === "viewer") return NextResponse.json({ error: "viewers cannot send requests" }, { status: 403 });
+  // Public demo: visitors hold a viewer session; they may use the playground within strict
+  // limits and only with the approved mock models. Elsewhere viewers stay read-only.
+  const demo = publicDemo();
+  if (demo && session.kind !== DEMO_SESSION_KIND) return NextResponse.json({ error: "sign in through the demo entry" }, { status: 403 });
+  if (!demo && who.role === "viewer") return NextResponse.json({ error: "viewers cannot send requests" }, { status: 403 });
+  let limits = { models: null as ReadonlySet<string> | null, maxTokens: 512, maxPrompt: MAX_PROMPT };
+  if (demo) {
+    try {
+      const config = demoConfig();
+      limits = { models: config.models, maxTokens: config.maxTokens, maxPrompt: config.maxPrompt };
+    } catch {
+      return NextResponse.json({ error: "the playground is not configured" }, { status: 503 });
+    }
+  }
   const key = process.env.CONSOLE_PLAYGROUND_KEY;
   const tenant = process.env.CONSOLE_PLAYGROUND_TENANT;
   if (!key || !tenant) return NextResponse.json({ error: "the playground is not configured" }, { status: 503 });
@@ -64,12 +83,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "the playground serves synthetic demo tenants only" }, { status: 403 });
   }
   if (typeof body.model !== "string" || !MODEL.test(body.model)) return NextResponse.json({ error: "choose a model or route" }, { status: 422 });
-  if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > MAX_PROMPT) {
-    return NextResponse.json({ error: `write a prompt of at most ${MAX_PROMPT} characters` }, { status: 422 });
+  if (limits.models && !limits.models.has(body.model)) {
+    return NextResponse.json({ error: "the demo serves only its approved mock models" }, { status: 403 });
+  }
+  if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > limits.maxPrompt) {
+    return NextResponse.json({ error: `write a prompt of at most ${limits.maxPrompt} characters` }, { status: 422 });
   }
   const tiers = ["public", "zdr", "restricted"];
   const classification = typeof body.classification === "string" && tiers.includes(body.classification) ? body.classification : null;
-  const maxTokens = Number.isInteger(body.max_tokens) && (body.max_tokens as number) >= 1 && (body.max_tokens as number) <= 512 ? (body.max_tokens as number) : 128;
+  const maxTokens = Number.isInteger(body.max_tokens) && (body.max_tokens as number) >= 1 && (body.max_tokens as number) <= limits.maxTokens ? (body.max_tokens as number) : Math.min(128, limits.maxTokens);
+  if (demo && !playgroundGate.enter()) {
+    return NextResponse.json({ error: "the demo is busy: try again shortly" }, { status: 429, headers: { "retry-after": "5" } });
+  }
+  const release = demo ? once(() => playgroundGate.leave()) : () => {};
   let upstream: Response;
   try {
     upstream = await fetch(`${gatewayUrl()}/v1/chat/completions`, {
@@ -84,14 +110,49 @@ export async function POST(request: NextRequest) {
         ...(classification ? { nexus: { classification } } : {}),
       }),
       redirect: "error",
-      signal: request.signal,
+      signal: demo ? AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]) : request.signal,
     });
   } catch {
+    release();
     return NextResponse.json({ error: "the gateway is not reachable" }, { status: 502 });
   }
   const headers = new Headers({ "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" });
   for (const [name, value] of upstream.headers) {
     if (name.startsWith("x-nexus-")) headers.set(name, value); // request id, model, route reason
   }
-  return new Response(upstream.body, { status: upstream.status, headers });
+  if (!demo || !upstream.body) {
+    release();
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
+  // Hold the concurrency slot until the stream ends, fails or the visitor disconnects.
+  const reader = upstream.body.getReader();
+  const relay = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          release();
+          controller.close();
+        } else controller.enqueue(value);
+      } catch (error) {
+        release();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      release();
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(relay, { status: upstream.status, headers });
+}
+
+function once(fn: () => void): () => void {
+  let done = false;
+  return () => {
+    if (!done) {
+      done = true;
+      fn();
+    }
+  };
 }

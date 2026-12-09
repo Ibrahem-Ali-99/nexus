@@ -1,0 +1,10 @@
+[Unit]
+Description=NEXUS logical database backup (schedule)
+
+[Timer]
+OnCalendar=*-*-* 02:45:00 UTC
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

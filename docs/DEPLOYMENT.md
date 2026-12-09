@@ -148,6 +148,13 @@ nonce-based CSP and its own security headers.
 - **Scale.** One host and one gateway replica are tested. Running several replicas needs
   `NEXUS_REPLICA_COUNT` and a load balancer, and has not been measured.
 
+## Public demonstration on a VPS
+
+A read-only, anonymous public demo with private administration is designed in
+[PUBLIC_DEMO.md](PUBLIC_DEMO.md) (ADR-029); its VPS runbook and scripts are in
+[deploy/vps/](../deploy/vps/README.md). It is the only supported way to put this stack on the
+internet.
+
 ## Upgrading
 
 ```sh

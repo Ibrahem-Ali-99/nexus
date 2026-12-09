@@ -1,0 +1,15 @@
+[Unit]
+Description=NEXUS logical database backup
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=nexus
+Group=nexus
+WorkingDirectory=/opt/nexus
+ExecStart=/opt/nexus/deploy/vps/backup.sh
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+PrivateTmp=yes

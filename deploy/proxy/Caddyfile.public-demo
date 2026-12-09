@@ -1,0 +1,64 @@
+# NEXUS public demonstration proxy (F4, docs/PUBLIC_DEMO.md). Internet-facing.
+#
+# Routes ONLY the public demo console. Everything else is refused here:
+#   - /v1/*: the gateway API is not public; the demo playground reaches it on the loopback,
+#     through the console, with a server-held key.
+#   - the admin API, /metrics, Prometheus, Grafana and the datastores are never routed: they
+#     live on loopback or the internal network, and private administration uses an SSH tunnel.
+#
+# TLS: NEXUS_TLS is the ACME account e-mail on a real domain (Let's Encrypt), or "internal" for
+# a local rehearsal. Port 80 serves the ACME HTTP-01 challenge and redirects to HTTPS.
+{
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 15s
+			write 90s
+			idle 2m
+		}
+		max_header_size 16KB
+	}
+}
+
+{$NEXUS_SITE_ADDRESS} {
+	tls {$NEXUS_TLS}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		X-Robots-Tag "noindex"
+		-Server
+	}
+
+	# Small bodies only: the largest legitimate request is a 1,000-character playground prompt.
+	request_body {
+		max_size 16KB
+	}
+
+	# Never public, even if a later change routes them by mistake. A handle block, not a bare
+	# respond: Caddy orders `handle` before `respond`, so a bare respond would never run. Handle
+	# blocks are mutually exclusive and tried in the order written.
+	@internal path /v1 /v1/* /admin /admin/* /metrics* /readyz* /healthz* /livez* /grafana* /prometheus*
+	handle @internal {
+		respond 404
+	}
+
+	handle {
+		encode zstd gzip
+		# The public console only (port 3100). The private admin console (3200) is not routed.
+		reverse_proxy gateway:3100 {
+			# Playground responses stream as server-sent events.
+			flush_interval -1
+		}
+	}
+}
+
+# Container health check only: plain HTTP on the container's own loopback, never published.
+http://127.0.0.1:8088 {
+	bind 127.0.0.1
+	respond "ok" 200
+}

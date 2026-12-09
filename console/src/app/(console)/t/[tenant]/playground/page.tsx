@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Panel, PageHeader, Problem } from "@/components/ui";
 import { requireSession, tryAdmin } from "@/lib/admin";
+import { DEMO_SESSION_KIND, demoConfig, publicDemo } from "@/lib/demo";
 import type { Model } from "@/lib/types";
 import { Playground } from "./playground";
 
@@ -29,7 +30,16 @@ export default async function PlaygroundPage({ params }: { params: Promise<{ ten
       </>
     );
   }
-  if (session.role === "viewer") return (<>{header}<Panel><p className="text-sm text-graphite">Viewers cannot send requests.</p></Panel></>);
+  const demo = publicDemo() && session.kind === DEMO_SESSION_KIND;
+  let approved: ReadonlySet<string> | null = null;
+  if (demo) {
+    try {
+      approved = demoConfig().models;
+    } catch {
+      return (<>{header}<Panel><p className="text-sm text-graphite">The demo playground is not configured.</p></Panel></>);
+    }
+  }
+  if (session.role === "viewer" && !demo) return (<>{header}<Panel><p className="text-sm text-graphite">Viewers cannot send requests.</p></Panel></>);
   const [models, routes] = await Promise.all([
     tryAdmin<{ models: Model[] }>(`/admin/v1/tenants/${tenant}/models`),
     tryAdmin<{ routes: { name: string; active_version: number | null }[] }>(`/admin/v1/tenants/${tenant}/routes`),
@@ -38,6 +48,6 @@ export default async function PlaygroundPage({ params }: { params: Promise<{ ten
   const targets = [
     ...(routes.ok ? routes.data.routes.filter((r) => r.active_version).map((r) => ({ value: r.name, label: `${r.name} (route)` })) : []),
     ...models.data.models.map((m) => ({ value: m.alias, label: m.alias })),
-  ];
+  ].filter((t) => !approved || approved.has(t.value));
   return (<>{header}<Playground tenant={tenant} targets={targets} /></>);
 }

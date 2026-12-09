@@ -50,3 +50,5 @@ CLAUDE.md
 
 # CI throwaway secrets
 ci.env
+# VPS deployment state (deploy/vps)
+.deploy/

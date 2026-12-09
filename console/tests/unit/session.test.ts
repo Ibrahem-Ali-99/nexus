@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { open, seal, type Session } from "@/lib/session";
 
 const SECRET = Buffer.alloc(32, 7).toString("base64");
@@ -22,5 +22,18 @@ describe("session cookie", () => {
   });
   it("refuses a short secret", () => {
     expect(() => seal(session, Buffer.alloc(8).toString("base64"))).toThrow(/32 bytes/);
+  });
+});
+
+describe("public demo cookie separation", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("a cookie sealed outside the public demo cannot be opened by it, nor the reverse", () => {
+    const outside = seal(session, SECRET);
+    vi.stubEnv("CONSOLE_PUBLIC_DEMO", "1");
+    expect(open(outside, SECRET)).toBeNull();
+    const inside = seal(session, SECRET);
+    expect(open(inside, SECRET)).toEqual(session);
+    vi.stubEnv("CONSOLE_PUBLIC_DEMO", "");
+    expect(open(inside, SECRET)).toBeNull();
   });
 });

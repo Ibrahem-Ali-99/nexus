@@ -1,0 +1,134 @@
+# Public demonstration on one VPS (F4, docs/PUBLIC_DEMO.md). The third file of three:
+#
+#   docker compose --env-file deploy/compose/platform.env \
+#     -f deploy/compose/docker-compose.yml -f deploy/compose/platform.yml \
+#     -f deploy/compose/public-demo.yml --profile demo up -d --build --wait
+#
+# What it changes from platform.yml:
+#   - proxy: publishes 80/443 and routes only the public console (Caddyfile.public-demo).
+#   - console: public demonstration mode (anonymous read-only sessions on a server-held viewer
+#     credential of the synthetic tenant; playground limited to approved mock models).
+#   - console-admin: the private administration console, a second process on port 3200,
+#     published on the host's loopback only and reached over an SSH tunnel. Not routed by the
+#     proxy. (OIDC/MFA are not implemented, so administration is never internet-facing.)
+#   - memory, CPU and process limits on every service, and bounded container logs.
+# Datastore, Prometheus and Grafana ports stay on 127.0.0.1 (docker-compose.yml); the host
+# firewall additionally allows only 22, 80 and 443 (deploy/vps/README.md).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    logging: *logging
+  pgbouncer:
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *logging
+  valkey:
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *logging
+  otel-collector:
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging: *logging
+  grafana:
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging: *logging
+  prometheus:
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    logging: *logging
+  migrate:
+    mem_limit: 256m
+    logging: *logging
+
+  pod:
+    mem_limit: 32m
+    pids_limit: 16
+    logging: *logging
+    ports: !override
+      - "127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"
+      # Private administration console: host loopback only, for `ssh -L 3200:127.0.0.1:3200`.
+      - "127.0.0.1:${NEXUS_ADMIN_CONSOLE_PORT:-3200}:3200"
+
+  gateway:
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging: *logging
+
+  mock:
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *logging
+
+  console:
+    environment:
+      CONSOLE_PUBLIC_DEMO: "1"
+      # Empty until deploy/vps/demo-reset.sh seeds the demo; the console then refuses demo
+      # sessions ("not configured") rather than failing open.
+      CONSOLE_DEMO_VIEWER_TOKEN: ${CONSOLE_DEMO_VIEWER_TOKEN:-}
+      CONSOLE_DEMO_MODELS: ${CONSOLE_DEMO_MODELS:-}
+    mem_limit: 384m
+    cpus: 1.0
+    pids_limit: 128
+    logging: *logging
+
+  console-admin:
+    image: nexus-console:${NEXUS_IMAGE_TAG:-local}
+    pull_policy: never   # built locally by the console service; never fetched from a registry
+    network_mode: service:pod
+    environment:
+      PORT: "3200"
+      NEXUS_ADMIN_URL: http://127.0.0.1:8081
+      NEXUS_GATEWAY_URL: http://127.0.0.1:8080
+      # Its own session secret: a public-console cookie can never open an admin session.
+      CONSOLE_SESSION_SECRET: ${CONSOLE_ADMIN_SESSION_SECRET:?set CONSOLE_ADMIN_SESSION_SECRET}
+      CONSOLE_PLAYGROUND_KEY: ${CONSOLE_PLAYGROUND_KEY:-}
+      CONSOLE_PLAYGROUND_TENANT: ${CONSOLE_PLAYGROUND_TENANT:-}
+    depends_on:
+      pod: { condition: service_started, restart: true }
+      gateway: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3200/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging: *logging
+    restart: unless-stopped
+
+  proxy:
+    environment:
+      NEXUS_SITE_ADDRESS: ${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS to the demo domain}
+      NEXUS_TLS: ${NEXUS_TLS:?set NEXUS_TLS to the ACME e-mail (or internal for a rehearsal)}
+    volumes: !override
+      - ../proxy/Caddyfile.public-demo:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    ports: !override
+      - "${NEXUS_PUBLISH_ADDRESS:-0.0.0.0}:${NEXUS_HTTP_PORT:-80}:80"
+      - "${NEXUS_PUBLISH_ADDRESS:-0.0.0.0}:${NEXUS_HTTPS_PORT:-443}:443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8088/"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    logging: *logging

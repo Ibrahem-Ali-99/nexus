@@ -42,7 +42,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
           <div className="flex items-center gap-2 text-sm">
             <span className="hidden items-center gap-2 rounded-md border border-rule px-2 py-1 text-2xs text-graphite sm:flex">
               <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-pass" />
-              Signed in as <span className="font-medium text-ink">{ROLE[session.role] ?? session.role}</span>
+              {session.kind === "public_demo" ? <>Public demo <span className="font-medium text-ink">read-only</span></> : <>Signed in as <span className="font-medium text-ink">{ROLE[session.role] ?? session.role}</span></>}
             </span>
             <ThemeSwitch initial={theme} />
             <form action={signOut}>

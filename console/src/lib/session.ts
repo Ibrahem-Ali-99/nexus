@@ -19,7 +19,10 @@ function key(secret: string | undefined = process.env.CONSOLE_SESSION_SECRET): B
   if (!secret) throw new Error("CONSOLE_SESSION_SECRET is not set");
   const raw = Buffer.from(secret, "base64");
   if (raw.length < 32) throw new Error("CONSOLE_SESSION_SECRET must be >= 32 bytes, base64");
-  return Buffer.from(hkdfSync("sha256", raw, Buffer.alloc(0), "session-cookie", 32));
+  // The public demo derives a different key: a cookie sealed by a console in any other mode
+  // (an operator's, say, under a reused secret) cannot be opened by the public one, or back.
+  const info = process.env.CONSOLE_PUBLIC_DEMO === "1" ? "session-cookie-public-demo" : "session-cookie";
+  return Buffer.from(hkdfSync("sha256", raw, Buffer.alloc(0), info, 32));
 }
 
 export function seal(session: Session, secret?: string): string {
