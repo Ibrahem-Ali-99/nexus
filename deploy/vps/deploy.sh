@@ -24,7 +24,7 @@ if "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx postgre
   "$(dirname "$0")/backup.sh" pre-deploy
 fi
 
-export NEXUS_IMAGE_TAG="${target:0:12}"
+NEXUS_IMAGE_TAG="$(git -C "$NEXUS_HOME" rev-parse --short=12 "$target")"; export NEXUS_IMAGE_TAG
 if ! "${COMPOSE[@]}" up -d --build --wait --wait-timeout 300 --remove-orphans; then
   log "start failed; see: ${COMPOSE[*]} ps / logs. Roll back with deploy/vps/rollback.sh"
   exit 1

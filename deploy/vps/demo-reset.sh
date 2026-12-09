@@ -13,6 +13,7 @@ set -euo pipefail
 require_env_file
 require_clean_tree
 cd "$NEXUS_HOME"
+docker image inspect "nexus-gateway:$NEXUS_IMAGE_TAG" "nexus-console:$NEXUS_IMAGE_TAG" >/dev/null 2>&1   || die "images for $NEXUS_IMAGE_TAG are not built; run deploy/vps/deploy.sh first"
 log "demo reset: stopping the platform"
 "${COMPOSE[@]}" down --remove-orphans
 docker volume rm -f "${NEXUS_PROJECT}_pgdata" "${NEXUS_PROJECT}_valkeydata" >/dev/null

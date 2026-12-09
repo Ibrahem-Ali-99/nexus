@@ -13,7 +13,7 @@ previous="$(cat "$STATE_DIR/previous")"
 require_env_file
 log "rolling back to $previous"
 git -C "$NEXUS_HOME" -c advice.detachedHead=false checkout --quiet "$previous"
-export NEXUS_IMAGE_TAG="${previous:0:12}"
+NEXUS_IMAGE_TAG="$(git -C "$NEXUS_HOME" rev-parse --short=12 "$previous")"; export NEXUS_IMAGE_TAG
 
 if [[ "${1:-}" == "--restore-db" ]]; then
   dump="$(ls -1t /var/backups/nexus/nexus-pre-deploy-*.dump 2>/dev/null | head -1)"
