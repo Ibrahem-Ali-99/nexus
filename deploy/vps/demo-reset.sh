@@ -5,7 +5,8 @@
 # Drops the database and limiter volumes (never the proxy's certificate volume), starts the
 # platform, seeds the demo-synthetic tenant in public-demo mode (scripts/seed_demo.py
 # --public-demo: mock deployments only, lowered limits, a fresh viewer credential, earlier ones
-# revoked with the old database), and restarts the public console on the new credential.
+# revoked with the old database; the new one lasts 2 days, so a missed reset is noticed), and
+# restarts the public console on the new credential.
 # Visitors see the demo as unavailable for the few minutes this takes.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -24,11 +25,11 @@ log "demo reset: starting with an empty database"
 
 log "demo reset: seeding the synthetic tenant (public demo mode)"
 mkdir -p .demo && chmod 700 .demo
-# Build the seed image on its own (quietly), so the summary below holds only the seed's JSON.
+# Build the seed image on its own (quietly), so the seed log below holds only the seed's output.
 "${COMPOSE[@]}" --profile seed build --quiet seed >&2
 NEXUS_SEED_USER="$(id -u):$(id -g)" "${COMPOSE[@]}" --profile seed run --rm -T seed \
   python scripts/seed_demo.py --gateway http://127.0.0.1:8080 --admin http://127.0.0.1:8081 \
-  --public-demo --viewer-days 30 > "$STATE_DIR/seed-summary.json"
+  --public-demo --viewer-days 2 > "$STATE_DIR/seed.log"
 merge_env .demo/secrets.env "$ENV_FILE" \
   CONSOLE_DEMO_VIEWER_TOKEN CONSOLE_DEMO_MODELS CONSOLE_PLAYGROUND_KEY CONSOLE_PLAYGROUND_TENANT
 
