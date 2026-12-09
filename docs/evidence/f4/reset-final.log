@@ -1,0 +1,26 @@
+2026-12-09T16:49:54Z demo reset: stopping the platform
+2026-12-09T16:50:05Z demo reset: starting with an empty database
+2026-12-09T16:50:35Z demo reset: seeding the synthetic tenant (public demo mode)
+[0;93m2026-12-09 16:50:41.810775018 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+[0;93m2026-12-09 16:50:47.558579631 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+[0;93m2026-12-09 16:50:52.972477322 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+Console credentials and the playground key were written to .demo/secrets.env.
+Owner-only on POSIX; on Windows the file inherits the folder's ACL.
+2026-12-09T16:51:51Z demo reset: restarting the consoles on the new credential
+ok    demo entry page (200)
+ok    gateway API not public (refused at the proxy)
+ok    model list not public (refused at the proxy)
+ok    admin API not routed (refused at the proxy)
+ok    metrics not routed (refused at the proxy)
+ok    readiness not routed (refused at the proxy)
+ok    Grafana not routed (refused at the proxy)
+ok    Prometheus not routed (refused at the proxy)
+ok    oversized body refused (413)
+ok    playground needs a demo session (401)
+ok    header strict-transport-security
+ok    header x-frame-options
+ok    header content-security-policy
+ok    header x-content-type-options
+ok    no Server header
+ok    anonymous demo session opens and reads the demo tenant
+2026-12-09T16:52:13Z demo reset complete
