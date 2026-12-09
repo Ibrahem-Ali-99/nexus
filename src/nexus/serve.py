@@ -52,7 +52,9 @@ from nexus.pipeline.drain import Drain
 from nexus.policy.registry import Registry
 from nexus.policy.routes_store import RouteStore
 from nexus.policy.shadow_store import ShadowStore
+from nexus.providers.anthropic import AnthropicAdapter
 from nexus.providers.egress import Reach, guarded_client
+from nexus.providers.gemini import GeminiAdapter
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter, ResponseLimits
 from nexus.resilience.health import BreakerConfig, HealthTracker, RetryConfig
 from nexus.store.db import Database
@@ -212,20 +214,19 @@ async def build_runtime(settings: Settings) -> Runtime:
         + settings.budget_lease_margin_seconds,
         on_degraded=lambda down: metrics.limiter_degraded.set(1 if down else 0),
     )
+    limits = ResponseLimits(
+        max_body_bytes=settings.upstream_max_response_bytes,
+        max_event_bytes=settings.upstream_max_event_bytes,
+        max_stream_bytes=settings.upstream_max_stream_bytes,
+    )
     pipeline = ChatPipeline(
         registry=registry,
         routes=routes,
         adapters={
-            "openai_compatible": OpenAICompatibleAdapter(
-                strict,
-                private,
-                plain,
-                limits=ResponseLimits(
-                    max_body_bytes=settings.upstream_max_response_bytes,
-                    max_event_bytes=settings.upstream_max_event_bytes,
-                    max_stream_bytes=settings.upstream_max_stream_bytes,
-                ),
-            )
+            "openai_compatible": OpenAICompatibleAdapter(strict, private, plain, limits=limits),
+            # Hosted APIs only: these adapters always use the public-reach client.
+            "anthropic": AnthropicAdapter(strict, limits=limits),
+            "gemini": GeminiAdapter(strict, limits=limits),
         },
         ledger=ledger,
         metrics=metrics,
