@@ -42,7 +42,20 @@ export function clientAddress(headers: Headers): string {
   const forwarded = headers.get("x-forwarded-for");
   if (!forwarded) return "direct";
   const parts = forwarded.split(",").map((p) => p.trim()).filter(Boolean);
-  return parts.at(-1)?.slice(0, 64) ?? "direct";
+  const address = parts.at(-1)?.slice(0, 64) ?? "direct";
+  return ipv6Prefix(address) ?? address;
+}
+
+/** IPv6 clients are keyed by their /64: one subscriber usually holds a whole /64, so per-address
+ * keys would let one visitor rotate through billions of buckets. */
+function ipv6Prefix(address: string): string | null {
+  if (!address.includes(":")) return null;
+  const [head, tail] = address.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
+  if (groups.length !== 8) return null;
+  return `${groups.slice(0, 4).map((g) => g.toLowerCase().replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 /** Fixed-window counter per key plus a global ceiling, in process memory. One console replica

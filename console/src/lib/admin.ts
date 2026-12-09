@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { publicDemo } from "./demo";
+import { DEMO_SESSION_KIND, publicDemo } from "./demo";
 import { isAllowed, type Method } from "./paths";
 import { open, SESSION_COOKIE, type Session } from "./session";
 
@@ -25,7 +25,10 @@ export function adminUrl(): string {
 }
 
 export async function currentSession(): Promise<Session | null> {
-  return open((await cookies()).get(SESSION_COOKIE)?.value);
+  const session = open((await cookies()).get(SESSION_COOKIE)?.value);
+  // The public demo serves demo viewer sessions only, whatever else could be decrypted.
+  if (session && publicDemo() && (session.kind !== DEMO_SESSION_KIND || session.role !== "viewer")) return null;
+  return session;
 }
 
 /** The signed-in session, or a redirect to sign-in. */

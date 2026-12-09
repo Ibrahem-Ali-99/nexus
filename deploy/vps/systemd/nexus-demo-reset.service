@@ -1,6 +1,7 @@
 [Unit]
 Description=Rebuild the NEXUS public demo data
 Requires=docker.service
+Wants=network-online.target
 After=docker.service network-online.target
 
 [Service]

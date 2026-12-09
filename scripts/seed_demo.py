@@ -534,8 +534,8 @@ async def main() -> int:
     summary["secrets_file"] = str(path)
     print(json.dumps(summary, indent=2))
     # Never printed: terminal scrollback, shell logs and CI output keep whatever is printed.
-    print(f"\nConsole credentials and the playground key were written to {path}.")
-    print("Owner-only on POSIX; on Windows the file inherits the folder's ACL.")
+    print(f"\nConsole credentials and the playground key were written to {path}.", file=sys.stderr)
+    print("Owner-only on POSIX; on Windows the file inherits the folder's ACL.", file=sys.stderr)
     return 0
 
 

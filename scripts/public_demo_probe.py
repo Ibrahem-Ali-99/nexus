@@ -131,6 +131,8 @@ class Probe:
             return None
         tenant = tenant_match.group(1)
         jar = {"nx_session": cookie}
+        # The session travels only where a probe passes it explicitly, never from the jar.
+        self.http.cookies.clear()
         set_cookie = started.headers.get("set-cookie", "").lower()
         self.check(
             "session cookie is HttpOnly, SameSite=Strict",
@@ -147,37 +149,40 @@ class Probe:
         other = self.http.get(f"/t/{OTHER_TENANT}/budgets", cookies=jar)
         self.keep(other.text)
         self.check(
-            "another tenant's data is not shown",
-            "Your role cannot" in other.text
-            or "403" in other.text
-            or "not allowed" in other.text.lower()
-            or other.status_code in (403, 404),
+            "another tenant's data is refused by the admin API",
+            "Your credential is not allowed to read this" in other.text,
             f"status {other.status_code}",
         )
         ops = self.http.get("/tenants", cookies=jar)
         self.keep(ops.text)
         self.check(
-            "operator pages refused",
-            ops.status_code in (403, 404) or "403" in ops.text or "operator" in ops.text.lower(),
+            "operator pages redirect visitors to their own tenant",
+            f"/t/{tenant}" in ops.text and "Every tenant on this gateway" not in ops.text,
+            f"status {ops.status_code}",
         )
 
     def writes(self, tenant: str, jar: dict[str, str]) -> None:
         # 4. Writes through a real server action are refused (budget form on the budgets page).
         budgets = self.http.get(f"/t/{tenant}/budgets", cookies=jar).text
-        action_forms = [f for f in forms(budgets) if any(k.startswith("$ACTION") for k in f)]
-        if action_forms:
-            fields = dict(action_forms[0])
-            fields.update({"tenant": tenant, "limit_usd": "999", "mode": "soft"})
+        # The tenant budget form (the one with a limit field), not the sign-out form.
+        budget_forms = [
+            f
+            for f in forms(budgets)
+            if any(k.startswith("$ACTION") for k in f) and "limit_usd" in f
+        ]
+        if budget_forms:
+            fields = dict(budget_forms[0])
+            fields.update({"limit_usd": "4242.17", "mode": "soft"})
             r = self.submit(f"/t/{tenant}/budgets", fields, jar)
             self.keep(r.text)
             after = self.http.get(f"/t/{tenant}/budgets", cookies=jar).text
             self.check(
-                "write through a server action refused",
-                "999" not in after and r.status_code < 500,
+                "budget change through a server action refused",
+                "4242" not in after and "read-only" in r.text,
                 f"status {r.status_code}",
             )
         else:
-            self.check("no write forms offered to visitors", True)
+            self.check("no budget form offered to visitors", "4242" not in budgets)
 
     def playground(self, tenant: str, jar: dict[str, str]) -> None:
         # 5. Playground restrictions.
@@ -212,6 +217,7 @@ class Probe:
         self.check(
             "cross-origin playground call refused", r.status_code == 403, f"status {r.status_code}"
         )
+        self.http.cookies.clear()
         r = self.http.post(
             "/api/playground", json=base | {"model": "support"}, headers={"origin": self.origin}
         )

@@ -33,7 +33,7 @@ refused "metrics not routed"       "$base/metrics"
 refused "readiness not routed"     "$base/readyz"
 refused "Grafana not routed"       "$base/grafana/"
 refused "Prometheus not routed"    "$base/prometheus/graph"
-expect 413 "oversized body refused"          -X POST -H 'content-type: application/json' --data-binary "@-" "$base/api/playground" < <(head -c 70000 /dev/zero | tr '\0' 'a')
+expect 413 "oversized body refused"          -X POST -H 'content-type: application/json' --data-binary "@-" "$base/api/playground" < <(head -c 20000 /dev/zero | tr '\0' 'a')
 expect 401 "playground needs a demo session" -X POST -H "origin: $base" -H 'content-type: application/json' -d '{}' "$base/api/playground"
 
 headers="$(curl -s ${CURL_OPTS:-} -D - -o /dev/null -m 10 "$base/login")"
@@ -47,5 +47,11 @@ if [[ "${CHECK_PORTS:-}" == "1" ]]; then
   for port in 3000 3100 3200 4317 4318 5432 6379 6432 8080 8081 9090 9100; do
     if timeout 3 bash -c "</dev/tcp/$host/$port" 2>/dev/null; then echo "FAIL  port $port reachable"; failed=1; else echo "ok    port $port closed"; fi
   done
+fi
+# Positive check: an anonymous visitor can open the demo and read its data. CHECK_SESSION=0
+# skips it (e.g. before the first demo-reset has seeded the tenant).
+if [[ "${CHECK_SESSION:-1}" == 1 ]]; then
+  insecure=""; if [[ "${CURL_OPTS:-}" == *-k* ]]; then insecure="--insecure"; fi
+  python3 "$(dirname "$0")/check-demo-session.py" "$base" $insecure || failed=1
 fi
 exit "$failed"

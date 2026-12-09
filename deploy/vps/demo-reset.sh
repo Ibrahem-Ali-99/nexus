@@ -12,6 +12,7 @@ set -euo pipefail
 
 require_env_file
 require_clean_tree
+take_lock
 cd "$NEXUS_HOME"
 docker image inspect "nexus-gateway:$NEXUS_IMAGE_TAG" "nexus-console:$NEXUS_IMAGE_TAG" >/dev/null 2>&1   || die "images for $NEXUS_IMAGE_TAG are not built; run deploy/vps/deploy.sh first"
 log "demo reset: stopping the platform"
@@ -23,7 +24,7 @@ log "demo reset: starting with an empty database"
 
 log "demo reset: seeding the synthetic tenant (public demo mode)"
 mkdir -p .demo && chmod 700 .demo
-NEXUS_SEED_USER="$(id -u):$(id -g)" "${COMPOSE[@]}" --profile seed run --rm seed \
+NEXUS_SEED_USER="$(id -u):$(id -g)" "${COMPOSE[@]}" --profile seed run --rm -T seed \
   python scripts/seed_demo.py --gateway http://127.0.0.1:8080 --admin http://127.0.0.1:8081 \
   --public-demo --viewer-days 30 > "$STATE_DIR/seed-summary.json"
 merge_env .demo/secrets.env "$ENV_FILE" \

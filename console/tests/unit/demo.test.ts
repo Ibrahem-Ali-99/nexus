@@ -30,6 +30,13 @@ describe("client address", () => {
     expect(clientAddress(new Headers({ "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
     expect(clientAddress(new Headers())).toBe("direct");
   });
+  it("keys IPv6 clients by their /64, so rotating addresses in it does not help", () => {
+    const a = clientAddress(new Headers({ "x-forwarded-for": "2001:db8:1:2:aaaa::1" }));
+    const b = clientAddress(new Headers({ "x-forwarded-for": "2001:0db8:0001:0002:ffff:1:2:3" }));
+    expect(a).toBe("2001:db8:1:2::/64");
+    expect(b).toBe(a);
+    expect(clientAddress(new Headers({ "x-forwarded-for": "2001:db8:1:3::1" }))).not.toBe(a);
+  });
 });
 
 describe("window limiter", () => {

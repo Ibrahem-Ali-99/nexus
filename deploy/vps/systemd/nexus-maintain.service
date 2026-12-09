@@ -1,0 +1,15 @@
+[Unit]
+Description=NEXUS partition maintenance
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=nexus
+Group=nexus
+WorkingDirectory=/opt/nexus
+ExecStart=/opt/nexus/deploy/vps/maintain.sh
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+PrivateTmp=yes

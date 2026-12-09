@@ -7,6 +7,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
+if [[ -z "${NEXUS_LOCK_HELD:-}" ]]; then take_lock; fi
 label="${1:-daily}"
 [[ "$label" =~ ^[a-z-]+$ ]] || die "label must be lower-case letters and dashes"
 dir="$BACKUP_DIR"
@@ -17,5 +18,6 @@ umask 077
 # A dump that pg_restore cannot list is not a backup.
 "${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out.part" > /dev/null
 mv "$out.part" "$out"
+if [[ -n "${NEXUS_BACKUP_RECORD:-}" ]]; then echo "$out" > "$NEXUS_BACKUP_RECORD"; fi
 ls -1t "$dir"/nexus-"$label"-*.dump | tail -n +8 | xargs -r rm -f --
 log "backup written: $out ($(stat -c %s "$out") bytes)"

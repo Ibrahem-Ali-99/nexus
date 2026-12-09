@@ -166,6 +166,22 @@ Isolation suite (through the real pooler) and egress/privacy property tests on e
 - `zdr` tier relies on contractual provider claims that NEXUS cannot verify technically.
 - A compromised gateway process can unwrap DEKs it is authorised for; per-tenant KMS encryption context limits blast radius only where the KMS supports it.
 
+### Public demonstration (F4, 2026-12-09)
+
+Accepted for the public demo (ADR-029, docs/PUBLIC_DEMO.md); each came out of the F4 reviews.
+
+- **Page-level rate limit.** The playground is rate-limited before any upstream work, but read
+  pages are not: a visitor with a demo session can drive admin API reads. Container CPU and
+  memory limits bound the effect; a proxy-level limiter needs a custom Caddy build.
+- **Shared limit buckets.** Visitors behind one NAT (or one IPv6 /64) share a bucket, and a
+  distributed client can exhaust the global caps. Both fail closed (refusals, never spending).
+- **Pod-internal listeners.** The gateway data plane and the private admin console listen on the
+  pod's network interface, which other containers on the Compose network can reach (not the
+  internet). A compromised proxy or monitoring container could reach the admin console's
+  sign-in, which still requires an operator credential.
+- **SSH key and docker group.** The `nexus` user can tunnel to every loopback port and is in the
+  docker group (root-equivalent). Its SSH key must be held like an operator credential.
+
 ### M1 gateway slice (2026-12-08)
 
 Accepted for M1 and tracked for later milestones; each came out of the M1 independent reviews.

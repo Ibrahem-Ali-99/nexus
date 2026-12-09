@@ -36,7 +36,7 @@
 
 	# Small bodies only: the largest legitimate request is a 1,000-character playground prompt.
 	request_body {
-		max_size 64KB
+		max_size 16KB
 	}
 
 	# Never public, even if a later change routes them by mistake. A handle block, not a bare

@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Public demonstration mode (ADR-029, docs/PUBLIC_DEMO.md): anonymous, read-only console on the
+  synthetic tenant; playground limited to approved mock models with per-visitor and global rate
+  limits and a concurrency gate; writes and credential sign-in refused server-side; separate,
+  loopback-only admin console reached over SSH.
+- `deploy/compose/public-demo.yml` and `deploy/proxy/Caddyfile.public-demo`: resource limits on
+  every container, bounded logs, internal paths refused at the proxy.
+- `deploy/vps/`: host hardening, deploy, rollback (with database restore), daily demo reset,
+  backups, partition maintenance, health and exposure checks, systemd timers, runbook.
+- `scripts/seed_demo.py --public-demo` and `scripts/public_demo_probe.py` (black-box checks).
+
 ## [0.1.0] - unreleased (release candidate)
 
 First public release candidate: a self-hostable gateway for evaluation, not production-certified.

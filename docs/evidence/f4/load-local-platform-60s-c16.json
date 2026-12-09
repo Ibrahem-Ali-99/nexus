@@ -1,0 +1,59 @@
+{
+ "duration_s": 60.0,
+ "concurrency": 16,
+ "requests": 52105,
+ "rps": 868.4,
+ "codes": {
+  "429": 51505,
+  "200": 600
+ },
+ "p50_ms": 14.1,
+ "p95_ms": 46.6,
+ "peaks": {
+  "proxy": {
+   "cpu": 50.01,
+   "mem": 43.15
+  },
+  "prometheus": {
+   "cpu": 1.44,
+   "mem": 35.82
+  },
+  "console": {
+   "cpu": 6.13,
+   "mem": 82.68
+  },
+  "mock": {
+   "cpu": 12.15,
+   "mem": 21.72
+  },
+  "gateway": {
+   "cpu": 117.24,
+   "mem": 138.8
+  },
+  "grafana": {
+   "cpu": 2.41,
+   "mem": 88.15
+  },
+  "pod": {
+   "cpu": 0,
+   "mem": 7.793
+  },
+  "pgbouncer": {
+   "cpu": 20.12,
+   "mem": 8.133
+  },
+  "postgres": {
+   "cpu": 82.65,
+   "mem": 184.4
+  },
+  "otel-collector": {
+   "cpu": 8.32,
+   "mem": 86.57
+  },
+  "valkey": {
+   "cpu": 7.47,
+   "mem": 3.758
+  }
+ },
+ "total_peak_mem_mib": 701
+}

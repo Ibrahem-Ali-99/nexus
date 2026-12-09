@@ -1,8 +1,6 @@
 # Shared settings for the deploy/vps scripts. Sourced, not executed.
 # The checkout lives at NEXUS_HOME (default /opt/nexus) and is owned by the "nexus" user.
 
-set -euo pipefail
-
 NEXUS_HOME="${NEXUS_HOME:-/opt/nexus}"
 NEXUS_PROJECT="${NEXUS_PROJECT:-nexus}"
 ENV_FILE="$NEXUS_HOME/deploy/compose/platform.env"
@@ -19,6 +17,14 @@ COMPOSE=(docker compose -p "$NEXUS_PROJECT" --env-file "$ENV_FILE"
 # Optional host-specific Compose file (e.g. a fixed subnet where Docker's pools are exhausted).
 if [[ -n "${NEXUS_COMPOSE_EXTRA:-}" ]]; then COMPOSE+=(-f "$NEXUS_COMPOSE_EXTRA"); fi
 COMPOSE+=(--profile demo)
+
+# One operation at a time: a reset dropping the database under a backup, deploy or restore would
+# corrupt it. Every script that changes state takes this lock; health skips while it is held.
+take_lock() {
+  mkdir -p "$STATE_DIR"
+  exec 9>"$STATE_DIR/lock"
+  flock -w "${1:-1800}" 9 || die "another deploy, reset, backup or rollback is running"
+}
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
@@ -63,6 +69,14 @@ with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.writelines(f"{k}={v}\n" for k, v in values.items())
 os.replace(tmp, dst)
 PY
+}
+
+# Compose v2.24+ is needed for the !override and !reset tags in public-demo.yml.
+require_compose() {
+  local v
+  v="$(docker compose version --short)"
+  [[ "$(printf '%s\n2.24.0\n' "${v#v}" | sort -V | head -1)" == 2.24.0 ]] \
+    || die "Docker Compose $v is too old (need 2.24 or later)"
 }
 
 public_url() {

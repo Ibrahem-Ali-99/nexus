@@ -31,6 +31,11 @@ export async function POST(request: NextRequest) {
   }
   const session = await currentSession();
   if (!session) return NextResponse.json({ error: "sign in first" }, { status: 401 });
+  // Public demo: count the request before any admin API or gateway work, so refused requests
+  // cost nothing upstream.
+  if (publicDemo() && !playgroundLimiter.take(clientAddress(request.headers))) {
+    return NextResponse.json({ error: "too many requests: try again in a minute" }, { status: 429, headers: { "retry-after": "60" } });
+  }
   // The cookie alone is not proof: a revoked credential must stop working here too.
   let who: Whoami;
   try {
@@ -51,9 +56,6 @@ export async function POST(request: NextRequest) {
       limits = { models: config.models, maxTokens: config.maxTokens, maxPrompt: config.maxPrompt };
     } catch {
       return NextResponse.json({ error: "the playground is not configured" }, { status: 503 });
-    }
-    if (!playgroundLimiter.take(clientAddress(request.headers))) {
-      return NextResponse.json({ error: "too many requests: try again in a minute" }, { status: 429, headers: { "retry-after": "60" } });
     }
   }
   const key = process.env.CONSOLE_PLAYGROUND_KEY;
