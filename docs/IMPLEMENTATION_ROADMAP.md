@@ -208,6 +208,15 @@ Gated route activation (ADR-025), bounded executor spend, the strict shadow cap,
 
 Containers for the gateway and the console (non-root, digest-pinned bases), a Compose platform with an HTTPS reverse proxy and health-ordered start-up, CI jobs for the console, the images and full-stack end-to-end tests, a fresh-checkout install on an empty database, a backup/restore drill on the containerised stack, runbooks ([DEPLOYMENT.md](DEPLOYMENT.md), [OPERATIONS.md](OPERATIONS.md)), screenshots by module in `docs/evidence/screenshots/`, and the README, case study and demo script. **Not included:** OIDC/MFA (documented as absent), public deployment, repository publication.
 
+### Console design phase (2026-12-09, authorised before publication)
+
+The Switchyard design system ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)), instant persisted themes, an
+operational overview with interactive charts and period comparisons, redesigned decision,
+funnel, gate, route, shadow, reliability and sign-in pages, latency percentiles in usage reports,
+and a labelled synthetic 27-day demo history (`scripts/seed_history.py`). Evidence: the
+before/after images in `docs/evidence/before-after/`, the e2e suite (axe in both themes) on the
+production containers.
+
 ## 4. Definition of done (every milestone)
 - Acceptance criteria demonstrated by automated tests or reproducible scripts.
 - Lint, types, import contracts, tests, isolation suite and security scans pass.

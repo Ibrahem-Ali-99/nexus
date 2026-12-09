@@ -1,6 +1,6 @@
 # Product evidence
 
-`screenshots/` holds console screenshots, captured on 2026-12-09 from the **production
+`screenshots/` holds console screenshots of the redesigned console (docs/DESIGN_SYSTEM.md), captured on 2026-12-09 from the **production
 containers** (`deploy/compose/platform.yml`) after a fresh install, through the HTTPS proxy, by
 `console/tests/e2e/gallery.spec.ts`:
 
@@ -26,3 +26,6 @@ provider, seeded by `scripts/seed_demo.py` and given a labelled generated histor
 `scripts/seed_history.py`. None of it is a MEASURED result. Each image was
 checked: no credential, key or secret is visible. Keys and credentials appear only as stored
 prefixes, and the configuration page shows secrets only as "configured".
+
+`before-after/` pairs the pre-redesign gallery (commit 0d998bd) with the current one for the
+main pages, rendered by `console/scripts/before-after.mjs`.
