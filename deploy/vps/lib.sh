@@ -38,6 +38,11 @@ require_env_file() {
     [[ "$mode" == "600" ]] || die "$ENV_FILE must be mode 600 (is $mode)"
   fi
   if grep -q 'CHANGE_ME' "$ENV_FILE"; then die "$ENV_FILE still contains CHANGE_ME values"; fi
+  # The private admin console must not share the public console's session secret.
+  local pub adm
+  pub="$(grep -E '^CONSOLE_SESSION_SECRET=' "$ENV_FILE" | cut -d= -f2- || true)"
+  adm="$(grep -E '^CONSOLE_ADMIN_SESSION_SECRET=' "$ENV_FILE" | cut -d= -f2- || true)"
+  if [[ -z "$adm" || "$adm" == "$pub" ]]; then die "CONSOLE_ADMIN_SESSION_SECRET must be set and differ from CONSOLE_SESSION_SECRET"; fi
 }
 
 require_clean_tree() {

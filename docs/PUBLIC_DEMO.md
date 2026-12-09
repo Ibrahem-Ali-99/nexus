@@ -50,6 +50,11 @@ reachable through SSH, which uses key-only authentication (no passwords, no root
 | Abuse protection | Rate limits above; client address taken from the proxy-written `X-Forwarded-For` (Caddy discards client-supplied values); fail2ban on SSH; `noindex`. | | probe (spoofing) |
 | Reset | `demo-reset.sh` daily: drops the database and limiter volumes, re-seeds, issues a new viewer credential, restarts the consoles. | `deploy/vps/` | rehearsed locally (2 min 31 s) |
 
+Anonymous page views (documents, RSC payloads, prefetches, server actions) are limited to 180 a
+minute per visitor and 6,000 in total; a page with its prefetches is about ten requests, and the
+limit was measured live (177 of 180 allowed, then 429). Caddy must face clients directly: behind
+a CDN or load balancer, configure `trusted_proxies` first, or every visitor shares one bucket.
+
 The client address is per visitor IPv4 address or IPv6 /64, and the limit is counted before any upstream work. Visitors behind one NAT share a bucket; that errs
 towards refusing, never towards spending.
 
