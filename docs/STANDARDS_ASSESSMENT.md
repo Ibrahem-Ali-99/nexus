@@ -130,8 +130,7 @@ the primary documents in this audit; ASVS IDs were read from the official v5.0.0
 ## OpenSSF Scorecard (expected on publication, not measured)
 
 Pass expected: Pinned-Dependencies, Token-Permissions, Dangerous-Workflow, Security-Policy,
-SAST (ruff/mypy, not CodeQL: Partial), Vulnerabilities, Binary-Artifacts, CI-Tests, License (once
-chosen). Not yet: Branch-Protection, Code-Review (single maintainer), Signed-Releases,
+SAST (ruff/mypy, not CodeQL: Partial), Vulnerabilities, Binary-Artifacts, CI-Tests, License (Apache-2.0). Not yet: Branch-Protection, Code-Review (single maintainer), Signed-Releases,
 Dependency-Update-Tool (no Dependabot/Renovate), Fuzzing (Hypothesis property tests only),
 CII-Best-Practices, Maintained (new repository). **Not verified**: Scorecard cannot run before
 publication.

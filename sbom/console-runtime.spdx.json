@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "nexus-console@0.1.0",
-  "documentNamespace": "http://spdx.org/spdxdocs/nexus-console-0.1.0-203181bb-d64b-4b85-8eab-b332043070b3",
+  "documentNamespace": "http://spdx.org/spdxdocs/nexus-console-0.1.0-3a04e830-4f16-4c7f-9130-2057fe08d39f",
   "creationInfo": {
-    "created": "2026-12-09T14:52:16.569Z",
+    "created": "2026-12-09T15:22:30.035Z",
     "creators": [
       "Tool: npm/cli-11.20.0"
     ]
@@ -23,7 +23,7 @@
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "homepage": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",

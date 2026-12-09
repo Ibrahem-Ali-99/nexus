@@ -1,7 +1,6 @@
 # Third-party notices
 
-NEXUS's own licence is pending the owner's decision (`U-06` in
-[docs/DECISIONS.md](docs/DECISIONS.md)). This file lists third-party material that the repository
+NEXUS is licensed under the [Apache License 2.0](LICENSE). This file lists third-party material that the repository
 references or that its build outputs contain, and the attribution each requires. Full dependency
 inventories are in [sbom/](sbom/).
 

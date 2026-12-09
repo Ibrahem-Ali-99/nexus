@@ -82,8 +82,8 @@ ids and numeric outcomes (LLMRouterBench, MIT; AutoBench, CC BY 4.0 with attribu
 models or vendored code are committed; dependencies are permissive or file-level copyleft used
 unmodified (MPL-2.0), with LGPL libvips only inside built console images; Grafana (AGPL-3.0) runs
 unmodified as a separate service. Residual uncertainty: GPQA and HLE terms on publishing per-item
-scores were not re-read (ids and scores reveal no item content; low risk). **The project licence is
-not chosen** (`U-06`, owner decision).
+scores were not re-read (ids and scores reveal no item content; low risk). The project licence is
+**Apache-2.0** (`U-06`, chosen by the owner on 2026-12-09).
 
 ## 5. Engineering quality and tests
 
@@ -100,9 +100,9 @@ no change to the request path.
 |---|---|
 | No real secret or confidential information | Met (owner e-mail in commit metadata is the owner's decision) |
 | No unresolved critical/high exploitable vulnerability | Met: application, dependencies and images (no fixable or reachable HIGH/CRITICAL; see §3) |
-| Redistribution licensing certain | Met for committed assets; project licence pending owner choice |
+| Redistribution licensing certain | Met: committed assets cleared; project licence Apache-2.0 |
 | Mandatory tests pass | Met (see final report) |
 | No unsupported documentation claims | Reviewed; standards are self-assessed, not certified |
 | Required release evidence present | Met: `docs/evidence/f2/` (scans, probes, RLS, gate, e2e) |
 
-**Gate result: PASS**, subject to the owner's decisions on the licence (`U-06`) and on the author e-mail in commit metadata.
+**Gate result: PASS**, with the licence chosen (Apache-2.0); the author e-mail in commit metadata remains the owner's decision.

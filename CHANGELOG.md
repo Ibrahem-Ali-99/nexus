@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows
 ## [0.1.0] - unreleased (release candidate)
 
 First public release candidate: a self-hostable gateway for evaluation, not production-certified.
+Licensed under the Apache License 2.0.
 
 ### Added
 

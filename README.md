@@ -266,7 +266,7 @@ platform from an empty database. Offline experiments are in [benchmarks/README.m
 | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | A 90-second product demonstration |
 | [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) | Milestones and what is authorised |
 
-Licence: not yet decided (see `U-06` in [docs/DECISIONS.md](docs/DECISIONS.md)); all rights reserved until then.
+Licence: [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE); decision `U-06` in [docs/DECISIONS.md](docs/DECISIONS.md)).
 Third-party attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Security reports:
 [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes:
 [CHANGELOG.md](CHANGELOG.md). Release audit and standards self-assessment:
