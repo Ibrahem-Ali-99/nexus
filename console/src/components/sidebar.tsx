@@ -18,9 +18,9 @@ export function Sidebar({ tenant, operator }: { tenant: string | null; operator:
       aria-expanded={open}
       aria-controls="console-nav"
       onClick={() => setOpenOn(open ? null : path)}
-      className="mb-2 w-full rounded-md border border-rule px-2 py-1 text-left text-sm lg:hidden"
+      className="mb-2 w-full rounded-md border border-rule px-2 py-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-signal lg:hidden"
     >
-      {open ? "Hide menu" : "Menu"}
+      Menu <span aria-hidden="true">{open ? "▴" : "▾"}</span>
     </button>
     <nav id="console-nav" aria-label="Console" className={`${open ? "flex" : "hidden"} flex-col gap-5 text-sm lg:flex`}>
       {NAV.map((group) => {

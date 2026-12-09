@@ -15,8 +15,6 @@
 
 {$NEXUS_SITE_ADDRESS:localhost, 127.0.0.1} {
 	tls {$NEXUS_TLS:internal}
-	encode zstd gzip
-
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Frame-Options "DENY"
@@ -31,6 +29,8 @@
 	}
 
 	handle {
+		# Compression for the console only: event streams on /v1/* go out uncompressed.
+		encode zstd gzip
 		reverse_proxy gateway:3100
 	}
 }

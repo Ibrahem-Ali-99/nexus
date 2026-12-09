@@ -98,6 +98,7 @@ COMPOSE="docker compose --env-file deploy/compose/platform.env -f deploy/compose
 $COMPOSE --profile demo up -d --build --wait           # migrations, gateway, console, proxy, mock
 mkdir -p .demo
 $COMPOSE --profile seed run --rm seed                  # the synthetic demo tenant (once)
+# Linux: prefix the line above with NEXUS_SEED_USER="$(id -u):$(id -g)" so it can write .demo/
 grep -E '^CONSOLE_PLAYGROUND_(KEY|TENANT)=' .demo/secrets.env >> deploy/compose/platform.env
 $COMPOSE --profile demo up -d --wait console           # enable the playground
 ```

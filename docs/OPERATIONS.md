@@ -97,7 +97,8 @@ default). Deleting a tenant purges its data after `NEXUS_TENANT_PURGE_GRACE_DAYS
 | A console page says "Could not load … (403)" | The credential's role or tenant does not allow it | Expected for viewers and other tenants; sign in with the right role |
 | A console page says "This page could not be shown" | An unexpected server error | `$COMPOSE logs console` and search for the reference shown |
 | Playground: "not configured" or "synthetic demo tenants only" | `CONSOLE_PLAYGROUND_*` unset, or set to a non-demo tenant | By design; see the demo steps in DEPLOYMENT.md |
-| Requests get 429 `rate_limited` (with `retry-after`) | Tenant or key rate/concurrency limit | Console → Budgets and limits |
+| Requests get 429 `rate_limit_exceeded` | Tenant or key rate/concurrency limit | Console → Budgets and limits |
+| Requests get 429 `rate_limited` (with `retry-after`) | The upstream provider rate-limited every eligible attempt | Check the provider's quota; Reliability page |
 | Requests get 429 `insufficient_quota` / `budget_exceeded` (no `retry-after`) | A hard budget has no headroom this UTC month | Raise the budget or wait for the next month |
 | Requests get 422 "no eligible model" | The constraint filter excluded every candidate | Open the decision (console → Decisions): the funnel shows which constraint |
 | Route activation refused (409) | The evaluation gate: no run, a stale or dirty run, or a regression | The refusal names the reason; run the experiment for that exact version |

@@ -153,3 +153,18 @@ test.describe("robustness", () => {
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
   });
 });
+
+test("on a phone the navigation folds behind a menu button", async ({ page }) => {
+  await signIn(page, "OPERATOR");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/t/${TENANT}`);
+  const menu = page.getByRole("button", { name: /Menu/ });
+  const nav = page.getByRole("navigation", { name: "Console" });
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(nav).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await nav.getByRole("link", { name: "Decisions" }).click();
+  await expect(page).toHaveURL(/\/decisions$/);
+  await expect(nav).toBeHidden();
+});

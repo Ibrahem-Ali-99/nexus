@@ -22,3 +22,5 @@ docs/evidence/
 *.pem
 *.key
 secrets/
+**/*.env
+deploy/compose/platform.env

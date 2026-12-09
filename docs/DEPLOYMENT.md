@@ -28,6 +28,14 @@ Prometheus and mock share one network namespace, so they reach the admin API on 
 nothing else can. The proxy routes only `/v1/*` and the console, and never forwards `/admin`
 or `/metrics`. Every published port binds to the host's loopback by default.
 
+What *is* reachable from other containers on the Compose network (and so must be trusted):
+the console on `gateway:3100` (plain HTTP, without the proxy's TLS; it still needs a credential),
+the data plane on `gateway:8080`, and Prometheus on `prometheus:9090` (unauthenticated, and on the
+host's 127.0.0.1:9090), which exposes the gateway's scraped metrics: counts, latencies and
+labels such as tenant and deployment ids, never content or secrets. Keep the host single-purpose
+or firewall these. The `seed` container mounts the repository, including `platform.env`, and is
+for demo hosts only.
+
 **Images.** Both images run as non-root users on digest-pinned bases. The gateway image is built
 from the hash-pinned `uv.lock`. The console image is the Next.js standalone server. Build them
 with `--build` on `up`, or explicitly:
@@ -121,7 +129,7 @@ The proxy is Caddy (`deploy/proxy/Caddyfile`). Choose one option:
 | Option | Settings | When |
 |---|---|---|
 | Local CA (default) | `NEXUS_TLS=internal` | One machine or a private network; trust Caddy's root (`$COMPOSE exec proxy cat /data/caddy/pki/authorities/local/root.crt`) on clients |
-| Let's Encrypt | `NEXUS_SITE_ADDRESS=nexus.example.com`, `NEXUS_TLS=you@example.com`, `NEXUS_DEFAULT_SNI=nexus.example.com`, publish ports 80 and 443 | A host with a public DNS name. **Only behind an access-control layer** (below) |
+| Let's Encrypt | `NEXUS_SITE_ADDRESS=nexus.example.com`, `NEXUS_TLS=you@example.com`, `NEXUS_DEFAULT_SNI=nexus.example.com`, publish 443 and port 80 (HTTP-01 challenge) with a Compose override file adding `"80:80"` to `proxy.ports` | A host with a public DNS name. **Only behind an access-control layer** (below) |
 | Your own certificate | Mount the files and set `NEXUS_TLS="/certs/cert.pem /certs/key.pem"` | An internal CA |
 
 The proxy sends HSTS, `X-Frame-Options: DENY` and no `Server` header. The console adds a

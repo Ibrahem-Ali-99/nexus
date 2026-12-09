@@ -14,7 +14,7 @@ export default function ConsoleError({ error, reset }: { error: Error & { digest
         ) : null}
         .
       </p>
-      <button type="button" onClick={reset} className="mt-4 rounded-md bg-signal px-3 py-1.5 text-sm font-medium text-white">
+      <button type="button" onClick={reset} className="mt-4 rounded-md bg-signal px-3 py-1.5 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal">
         Try again
       </button>
     </div>

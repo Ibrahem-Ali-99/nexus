@@ -45,7 +45,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
               </button>
             </form>
             <form action={signOut}>
-              <button type="submit" className="rounded-md border border-rule px-2 py-1 hover:bg-signal-wash">
+              <button type="submit" className="whitespace-nowrap rounded-md border border-rule px-2 py-1 hover:bg-signal-wash">
                 Sign out
               </button>
             </form>

@@ -405,6 +405,11 @@ async def credentials(admin: Admin, t: str) -> dict[str, str]:
     for c in listed.json()["credentials"]:
         if str(c["name"]).startswith("demo console ") and c.get("revoked_at") is None:
             await admin.call("POST", f"/admin/v1/credentials/{c['id']}/revoke")
+    # Platform-wide e2e operator credentials from earlier runs (no tenant) go too.
+    listed = await admin.call("GET", "/admin/v1/credentials")
+    for c in listed.json()["credentials"]:
+        if c["name"] == "demo e2e operator" and c.get("revoked_at") is None:
+            await admin.call("POST", f"/admin/v1/credentials/{c['id']}/revoke")
     out = {}
     for role in ("tenant_admin", "viewer"):
         r = await admin.call(
@@ -481,7 +486,8 @@ async def main() -> int:
     summary["secrets_file"] = str(path)
     print(json.dumps(summary, indent=2))
     # Never printed: terminal scrollback, shell logs and CI output keep whatever is printed.
-    print(f"\nConsole credentials and the playground key were written to {path} (owner-only).")
+    print(f"\nConsole credentials and the playground key were written to {path}.")
+    print("Owner-only on POSIX; on Windows the file inherits the folder's ACL.")
     return 0
 
 
@@ -489,6 +495,7 @@ def write_secrets(path: Path, values: dict[str, str]) -> Path:
     """Write KEY=value lines, creating the file 0600 so it is never group/world-readable."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(path, 0o600)  # also when the file already existed (no effect on Windows ACLs)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("# Demo secrets from scripts/seed_demo.py. Git-ignored: do not commit or share.\n")
         f.writelines(f"{k}={v}\n" for k, v in values.items())

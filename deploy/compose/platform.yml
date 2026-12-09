@@ -107,6 +107,7 @@ services:
     environment:
       NEXUS_SITE_ADDRESS: ${NEXUS_SITE_ADDRESS:-localhost, 127.0.0.1}
       NEXUS_TLS: ${NEXUS_TLS:-internal}
+      NEXUS_DEFAULT_SNI: ${NEXUS_DEFAULT_SNI:-localhost}
     volumes:
       - ../proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
