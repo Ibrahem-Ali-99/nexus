@@ -1,0 +1,34 @@
+# NEXUS reverse proxy (Caddy). One HTTPS entry point:
+#   /v1/*  -> gateway data plane (OpenAI-compatible API, streaming unbuffered)
+#   else   -> management console
+# The admin API and /metrics are never routed: they stay on the gateway's loopback.
+#
+# TLS: NEXUS_TLS=internal (default) issues certificates from Caddy's local CA, for a single
+# machine or a private network. For a real domain set NEXUS_SITE_ADDRESS=nexus.example.com and
+# NEXUS_TLS=<acme e-mail> (Let's Encrypt), or mount your own certificate (docs/DEPLOYMENT.md).
+{
+	admin off
+	auto_https disable_redirects
+}
+
+{$NEXUS_SITE_ADDRESS:localhost, 127.0.0.1} {
+	tls {$NEXUS_TLS:internal}
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	handle /v1/* {
+		reverse_proxy gateway:8080 {
+			# Server-sent events must reach the client as they are produced.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy gateway:3100
+	}
+}

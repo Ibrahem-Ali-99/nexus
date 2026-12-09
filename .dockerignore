@@ -1,0 +1,24 @@
+# Build contexts must never carry secrets, local data or build output.
+**/.env
+**/.env.*
+!**/.env.example
+.demo/
+.git/
+.venv/
+**/node_modules/
+**/.next/
+**/.next-build/
+**/test-results/
+**/playwright-report/
+data/
+benchmarks/results/
+**/__pycache__/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage*
+docs/evidence/
+*.pem
+*.key
+secrets/

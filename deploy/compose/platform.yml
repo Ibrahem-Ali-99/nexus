@@ -1,0 +1,163 @@
+# The complete NEXUS platform on one host: infrastructure (docker-compose.yml) plus the gateway,
+# the management console and an HTTPS reverse proxy. Use both files together:
+#
+#   docker compose --env-file deploy/compose/platform.env \
+#     -f deploy/compose/docker-compose.yml -f deploy/compose/platform.yml up -d --build --wait
+#
+# Profiles: "demo" adds the mock provider; "seed" runs scripts/seed_demo.py once (docs/DEPLOYMENT.md).
+#
+# Network design. The admin API binds 127.0.0.1 inside the gateway container (ADR-023). The
+# console, Prometheus and the mock provider join the gateway's network namespace
+# (network_mode: service:gateway), so they reach the admin API and /metrics on loopback and
+# nothing else can. Only the proxy is published, and only on the host's loopback by default:
+# OIDC/MFA are not implemented, so do not publish the console to the internet (docs/SECURITY.md).
+
+x-gateway-image: &gateway-image
+  image: nexus-gateway:${NEXUS_IMAGE_TAG:-local}
+  build:
+    context: ../..
+    dockerfile: deploy/gateway/Dockerfile
+    target: runtime
+
+x-app-env: &app-env
+  NEXUS_ENV: ${NEXUS_ENV:-production}
+  NEXUS_LOG_LEVEL: ${NEXUS_LOG_LEVEL:-INFO}
+  NEXUS_DATABASE_URL: postgresql://nexus_app:${NEXUS_APP_DB_PASSWORD:?set NEXUS_APP_DB_PASSWORD}@pgbouncer:5432/nexus
+  NEXUS_ADMIN_DATABASE_URL: postgresql://nexus_admin:${NEXUS_ADMIN_DB_PASSWORD:?set NEXUS_ADMIN_DB_PASSWORD}@postgres:5432/nexus
+  NEXUS_REDIS_URL: redis://valkey:6379/0
+  NEXUS_KEY_PEPPERS: ${NEXUS_KEY_PEPPERS:?set NEXUS_KEY_PEPPERS}
+  NEXUS_KEY_PEPPER_CURRENT: ${NEXUS_KEY_PEPPER_CURRENT:-1}
+  NEXUS_ADMIN_TOKEN: ${NEXUS_ADMIN_TOKEN:?set NEXUS_ADMIN_TOKEN}
+  NEXUS_CACHE_KEY: ${NEXUS_CACHE_KEY:-}
+  NEXUS_ROUTE_ACTIVATION_GATE: ${NEXUS_ROUTE_ACTIVATION_GATE:-enforce}
+
+services:
+  # One-shot: migrations, roles and the versioned registry seed, as the schema owner.
+  migrate:
+    <<: *gateway-image
+    command: ["python", "-m", "nexus.store.migrate"]
+    environment:
+      NEXUS_OWNER_DATABASE_URL: postgresql://nexus_owner:${POSTGRES_PASSWORD}@postgres:5432/nexus
+      NEXUS_APP_DB_PASSWORD: ${NEXUS_APP_DB_PASSWORD}
+      NEXUS_ADMIN_DB_PASSWORD: ${NEXUS_ADMIN_DB_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  gateway:
+    <<: *gateway-image
+    environment:
+      <<: *app-env
+      NEXUS_GATEWAY_HOST: 0.0.0.0   # data plane, reached by the proxy on the internal network
+      NEXUS_ADMIN_HOST: 127.0.0.1   # admin API and /metrics: this network namespace only
+      NEXUS_OTLP_ENDPOINT: http://otel-collector:4318
+    volumes: [gatewaydata:/app/data]
+    networks:
+      default:
+        aliases: [prometheus]   # Prometheus lives in this namespace; Grafana finds it by name
+    ports:
+      - "127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      pgbouncer: { condition: service_started }
+      valkey: { condition: service_healthy }
+    healthcheck:
+      # /readyz checks the database and the shared limiter, and turns false while draining.
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    stop_grace_period: 40s   # > NEXUS_DRAIN_GRACE_SECONDS (30 s)
+    restart: unless-stopped
+
+  console:
+    image: nexus-console:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/console/Dockerfile
+    network_mode: service:gateway
+    environment:
+      NEXUS_ADMIN_URL: http://127.0.0.1:8081
+      NEXUS_GATEWAY_URL: http://127.0.0.1:8080
+      CONSOLE_SESSION_SECRET: ${CONSOLE_SESSION_SECRET:?set CONSOLE_SESSION_SECRET}
+      CONSOLE_PLAYGROUND_KEY: ${CONSOLE_PLAYGROUND_KEY:-}
+      CONSOLE_PLAYGROUND_TENANT: ${CONSOLE_PLAYGROUND_TENANT:-}
+    depends_on:
+      gateway: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    environment:
+      NEXUS_SITE_ADDRESS: ${NEXUS_SITE_ADDRESS:-localhost, 127.0.0.1}
+      NEXUS_TLS: ${NEXUS_TLS:-internal}
+    volumes:
+      - ../proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    ports:
+      # Loopback only. Publishing beyond this host needs an access-control layer first.
+      - "${NEXUS_PUBLISH_ADDRESS:-127.0.0.1}:${NEXUS_HTTPS_PORT:-8443}:443"
+    depends_on:
+      console: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://localhost/login"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  prometheus:
+    network_mode: service:gateway
+    ports: !reset []
+    extra_hosts: !reset []
+    volumes: !override ["./prometheus/platform.yml:/etc/prometheus/prometheus.yml:ro"]
+    depends_on:
+      gateway: { condition: service_started }
+
+  # Demo profile: the deterministic mock provider, on the gateway's loopback (the registry's
+  # mock deployments point at 127.0.0.1:9100). It never calls out.
+  mock:
+    <<: *gateway-image
+    profiles: [demo, seed]
+    network_mode: service:gateway
+    command: ["python", "-m", "nexus.providers.mock", "--host", "127.0.0.1", "--port", "9100"]
+    depends_on:
+      gateway: { condition: service_started }
+    restart: unless-stopped
+
+  # Seed profile: builds the demo-synthetic tenant once (scripts/seed_demo.py). Needs the
+  # repository (a clean git tree: the evaluation runner records the commit and refuses dirty
+  # trees); writes only .demo/ (results and the owner-only secrets file).
+  seed:
+    image: nexus-gateway-demo:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/gateway/Dockerfile
+      target: demo
+    profiles: [seed]
+    network_mode: service:gateway
+    working_dir: /repo
+    command: ["python", "scripts/seed_demo.py", "--gateway", "http://127.0.0.1:8080", "--admin", "http://127.0.0.1:8081"]
+    environment:
+      NEXUS_OWNER_DATABASE_URL: postgresql://nexus_owner:${POSTGRES_PASSWORD}@postgres:5432/nexus
+      NEXUS_ADMIN_TOKEN: ${NEXUS_ADMIN_TOKEN}
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /repo
+    volumes:
+      - ../..:/repo:ro
+      - ../../.demo:/repo/.demo
+    depends_on:
+      gateway: { condition: service_healthy }
+      mock: { condition: service_started }
+    restart: "no"
+
+volumes:
+  gatewaydata:
+  caddydata:
