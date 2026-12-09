@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/action-form";
-import { Mono, Panel, PageHeader, Problem, State, Stat } from "@/components/ui";
+import { Meter, Mono, Panel, PageHeader, Problem, State, Stat } from "@/components/ui";
 import { requireSession, tryAdmin } from "@/lib/admin";
 import { count, MISSING, usd, when } from "@/lib/format";
 import { setShadowState } from "@/lib/mutations";
@@ -50,10 +50,20 @@ export default async function Shadows({ params }: { params: Promise<{ tenant: st
                         <Stat label="No eligible model" value={count(r.data.no_eligible)} />
                         <Stat label="Predicted cost change" value={usd(r.data.predicted_cost_delta_usd, 6)} note="list prices, not realised" />
                       </dl>
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <p className="mb-1.5 flex justify-between text-2xs text-graphite"><span>Agreement with the live route</span><span className="tabular">{r.data.agreement_rate === null ? MISSING : `${(r.data.agreement_rate * 100).toFixed(1)}%`}</span></p>
+                          <Meter value={r.data.agreement_rate ?? 0} max={1} tone="signal" label="Agreement with the live route" />
+                        </div>
+                        <div>
+                          <p className="mb-1.5 flex justify-between text-2xs text-graphite"><span>Recording cap used</span><span className="tabular">{count(s.decisions_recorded)} of {count(s.max_decisions)}</span></p>
+                          <Meter value={s.decisions_recorded} max={s.max_decisions} tone={s.decisions_recorded >= s.max_decisions ? "hold" : "neutral"} label="Shadow recording cap used" />
+                        </div>
+                      </div>
                       <p className="mt-3 text-2xs text-graphite">{r.data.label}</p>
                     </>
                   ) : <Problem error={r.error} what="the report" />}
-                  <pre className="mt-3 overflow-x-auto rounded-md bg-paper p-3 font-mono text-2xs">{JSON.stringify(s.definition, null, 2)}</pre>
+                  <pre className="mt-3 overflow-x-auto p-3 font-mono text-2xs">{JSON.stringify(s.definition, null, 2)}</pre>
                 </div>
                 <div className="space-y-2 text-sm">
                   <p>{s.enabled ? <State tone="pass">Recording</State> : <State tone="neutral">Paused</State>}</p>

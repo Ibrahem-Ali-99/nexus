@@ -1,20 +1,29 @@
 @import "tailwindcss";
 
-/* NEXUS "switchyard" tokens (docs/FRONTEND_SPEC.md §5). Colour is reserved for state. */
+/* NEXUS "Switchyard" tokens (docs/DESIGN_SYSTEM.md). Colour is reserved for meaning:
+ * cobalt for interaction and the chosen route, green/amber/red for state only. */
 @theme {
   --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
   --color-paper: var(--paper);
   --color-sheet: var(--sheet);
+  --color-raised: var(--raised);
   --color-ink: var(--ink);
   --color-graphite: var(--graphite);
+  --color-faint: var(--faint);
   --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
   --color-signal: var(--signal);
+  --color-signal-strong: var(--signal-strong);
   --color-signal-wash: var(--signal-wash);
   --color-pass: var(--pass);
+  --color-pass-wash: var(--pass-wash);
   --color-hold: var(--hold);
+  --color-hold-wash: var(--hold-wash);
   --color-stop: var(--stop);
+  --color-stop-wash: var(--stop-wash);
   --color-synthetic: var(--synthetic);
+  --color-synthetic-wash: var(--synthetic-wash);
   --text-2xs: 0.75rem;
   --text-xs: 0.8125rem;
   --text-sm: 0.875rem;
@@ -22,51 +31,104 @@
   --text-lg: 1.1875rem;
   --text-xl: 1.4375rem;
   --text-2xl: 1.75rem;
+  --text-3xl: 2.125rem;
+  --shadow-panel: 0 1px 0 rgb(16 24 40 / 0.03), 0 1px 2px rgb(16 24 40 / 0.04);
+  --shadow-pop: 0 8px 24px -6px rgb(16 24 40 / 0.18), 0 2px 6px rgb(16 24 40 / 0.08);
 }
 
 :root {
-  --paper: #f3f5f4;
+  --paper: #f5f6f8;
   --sheet: #ffffff;
-  --ink: #16232b;
-  --graphite: #56656d;
-  --rule: #d5dddf;
-  --signal: #1f5fad;
-  --signal-wash: #e6eef8;
-  --pass: #16794f;
-  --hold: #9a5b00;
-  --stop: #b3261e;
-  --synthetic: #6b4fa0;
+  --raised: #fafbfc;
+  --ink: #101828;
+  --graphite: #5a6475;
+  --faint: #687284;
+  --rule: #e2e6ec;
+  --rule-strong: #cbd2dc;
+  --signal: #2f54d6;
+  --signal-strong: #2242b3;
+  --signal-wash: #eef2fe;
+  --pass: #127a4b;
+  --pass-wash: #e8f5ee;
+  --hold: #9a5a00;
+  --hold-wash: #fdf3e2;
+  --stop: #b42318;
+  --stop-wash: #fdecea;
+  --synthetic: #6a4cc0;
+  --synthetic-wash: #f3effc;
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
+  --s7: #6a4ce2;
+  --s8: #ec4647;
   color-scheme: light;
 }
 
+/* Dark values live in one place and apply by stamp or, with no stamp, by the OS setting
+ * (so "System" follows OS changes without script). */
 :root[data-theme="dark"] {
-  --paper: #0e1417;
-  --sheet: #151d21;
-  --ink: #e3eaec;
-  --graphite: #93a3aa;
-  --rule: #26333a;
-  --signal: #7aaef0;
-  --signal-wash: #1a2a3d;
-  --pass: #4fc28a;
-  --hold: #e3a646;
-  --stop: #f2867e;
-  --synthetic: #b9a2e6;
+  --paper: #0d1117;
+  --sheet: #141a22;
+  --raised: #1a212b;
+  --ink: #e6eaf0;
+  --graphite: #97a1b1;
+  --faint: #8792a3;
+  --rule: #252e3a;
+  --rule-strong: #334051;
+  --signal: #8ba3ff;
+  --signal-strong: #b0c0ff;
+  --signal-wash: #1b2540;
+  --pass: #4cc38a;
+  --pass-wash: #10271c;
+  --hold: #e5a54b;
+  --hold-wash: #2a2012;
+  --stop: #f3857c;
+  --stop-wash: #2d1716;
+  --synthetic: #b7a3f2;
+  --synthetic-wash: #221c36;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #e24d8b;
+  --s6: #0aac23;
+  --s7: #9887ef;
+  --s8: #eb6263;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0e1417;
-    --sheet: #151d21;
-    --ink: #e3eaec;
-    --graphite: #93a3aa;
-    --rule: #26333a;
-    --signal: #7aaef0;
-    --signal-wash: #1a2a3d;
-    --pass: #4fc28a;
-    --hold: #e3a646;
-    --stop: #f2867e;
-    --synthetic: #b9a2e6;
+    --paper: #0d1117;
+    --sheet: #141a22;
+    --raised: #1a212b;
+    --ink: #e6eaf0;
+    --graphite: #97a1b1;
+    --faint: #8792a3;
+    --rule: #252e3a;
+    --rule-strong: #334051;
+    --signal: #8ba3ff;
+    --signal-strong: #b0c0ff;
+    --signal-wash: #1b2540;
+    --pass: #4cc38a;
+    --pass-wash: #10271c;
+    --hold: #e5a54b;
+    --hold-wash: #2a2012;
+    --stop: #f3857c;
+    --stop-wash: #2d1716;
+    --synthetic: #b7a3f2;
+    --synthetic-wash: #221c36;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --s4: #d28e05;
+    --s5: #e24d8b;
+    --s6: #0aac23;
+    --s7: #9887ef;
+    --s8: #eb6263;
     color-scheme: dark;
   }
 }
@@ -81,6 +143,7 @@ body {
   font-family: var(--font-sans);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv11";
 }
 
 .tabular {
@@ -90,6 +153,115 @@ body {
 :focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
+}
+
+/* Base controls: pages keep their own layout utilities; these give every form element,
+ * button and table the same finish without editing each page. */
+@layer base {
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  textarea {
+    background-color: var(--sheet);
+    border-color: var(--rule-strong);
+    border-radius: 6px;
+    transition: border-color 120ms, box-shadow 120ms;
+  }
+  select:hover,
+  input:not([type="checkbox"]):not([type="radio"]):hover,
+  textarea:hover {
+    border-color: var(--faint);
+  }
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: var(--signal);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 22%, transparent);
+  }
+  button {
+    cursor: pointer;
+    transition: background-color 120ms, border-color 120ms, color 120ms;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  main table thead th {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--graphite);
+    white-space: nowrap;
+  }
+  main table th:not(:last-child),
+  main table td:not(:last-child) {
+    padding-right: 0.75rem;
+  }
+  main table tbody tr {
+    transition: background-color 100ms;
+  }
+  main table tbody tr:hover {
+    background-color: color-mix(in srgb, var(--signal-wash) 55%, transparent);
+  }
+  main pre {
+    background-color: var(--raised);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+  }
+}
+
+/* Accessible tooltip: shown on hover and on keyboard focus of its trigger. */
+.nx-tip {
+  position: relative;
+}
+.nx-tip > [role="tooltip"] {
+  pointer-events: none;
+  position: absolute;
+  z-index: 50;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  translate: -50% 2px;
+  opacity: 0;
+  width: max-content;
+  max-width: 260px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 5px 8px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-weight: 400;
+  box-shadow: var(--shadow-pop);
+  transition: opacity 120ms, translate 120ms;
+}
+.nx-tip[data-side="right"] > [role="tooltip"] {
+  left: calc(100% + 8px);
+  bottom: auto;
+  top: 50%;
+  translate: 2px -50%;
+}
+.nx-tip:hover > [role="tooltip"],
+.nx-tip:focus-within > [role="tooltip"] {
+  opacity: 1;
+  translate: -50% 0;
+}
+.nx-tip[data-side="right"]:hover > [role="tooltip"],
+.nx-tip[data-side="right"]:focus-within > [role="tooltip"] {
+  translate: 0 -50%;
+}
+
+/* The loading skeleton shimmer; disabled with reduced motion below. */
+@keyframes nx-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.nx-skeleton {
+  background: linear-gradient(90deg, var(--rule) 0%, var(--raised) 50%, var(--rule) 100%);
+  background-size: 200% 100%;
+  animation: nx-shimmer 1.6s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

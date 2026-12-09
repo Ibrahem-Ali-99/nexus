@@ -110,7 +110,12 @@ scenarios is in [console/README.md](console/README.md#what-the-demo-shows).
 
 Everything in the demo tenant (`demo-synthetic`) is **synthetic**: its traffic and evaluation
 runs come from the mock provider, and every console page for it says so. None of it is a
-benchmark result.
+benchmark result. The seed also generates a labelled multi-day history
+([scripts/seed_history.py](scripts/seed_history.py)) by resampling the tenant's own recorded
+requests and decisions across the previous 27 days, so the dashboard has days to show. It writes
+as the serving role under row-level security, settles spend through the real budget ledger, marks
+every row `trace_id = 'synthetic-history'`, and refuses any tenant not named `demo`/`demo-…`.
+The console's visual language is described in [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
 
 ## Using the API
 

@@ -21,7 +21,7 @@ the application. Always use them together.
 | `proxy` | caddy 2.10 | HTTPS entry point: `/v1/*` to the gateway, everything else to the console |
 | `prometheus`, `grafana`, `otel-collector` | digest-pinned | Metrics, dashboards (`deploy/compose/grafana`), traces |
 | `mock` (profile `demo`) | `nexus-gateway` | Deterministic mock provider on loopback |
-| `seed` (profile `seed`) | `nexus-gateway-demo` | Builds the synthetic demo tenant once |
+| `seed` (profile `seed`) | `nexus-gateway-demo` | Builds the synthetic demo tenant once, with a labelled 27-day generated history |
 
 **Network design.** The admin API binds 127.0.0.1 only (ADR-023). The gateway, console,
 Prometheus and mock share one network namespace, so they reach the admin API on loopback and

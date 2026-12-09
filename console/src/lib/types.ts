@@ -42,6 +42,9 @@ export type UsageRow = {
   output_tokens: number;
   cost_usd: string;
   estimated: number;
+  /** Successful requests only; null when there were none. */
+  latency_p50_ms?: number | null;
+  latency_p95_ms?: number | null;
 };
 
 export type Usage = { group: string; since: string; until: string; rows: UsageRow[] };

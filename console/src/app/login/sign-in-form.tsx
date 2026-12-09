@@ -19,7 +19,7 @@ export function SignInForm() {
         required
         aria-describedby={state.error ? "token-error" : undefined}
         aria-invalid={state.error ? true : undefined}
-        className="w-full rounded-md border border-rule bg-sheet px-3 py-2 font-mono text-sm"
+        className="w-full rounded-md border px-3 py-2 font-mono text-sm"
       />
       {state.error ? (
         <p id="token-error" role="alert" className="text-sm text-stop">
@@ -29,7 +29,7 @@ export function SignInForm() {
       <button
         type="submit"
         disabled={pending}
-        className="rounded-md bg-signal px-4 py-2 text-sm font-semibold text-sheet disabled:opacity-60"
+        className="w-full rounded-md bg-signal px-4 py-2 text-sm font-semibold text-sheet hover:bg-signal-strong disabled:opacity-60"
       >
         {pending ? "Signing in…" : "Sign in"}
       </button>

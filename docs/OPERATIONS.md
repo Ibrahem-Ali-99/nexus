@@ -30,8 +30,10 @@ $COMPOSE down                  # remove containers, keep volumes
 ```
 
 The gateway, console, Prometheus and mock can each restart on their own. If the `pod` service is
-recreated (for example after `down`), recreate its members too: `$COMPOSE up -d --force-recreate
-gateway console prometheus`.
+recreated (after `down`, or after rebuilding the gateway image, which `pod` also runs), recreate
+its members too: `$COMPOSE --profile demo up -d --force-recreate gateway console prometheus mock`
+(drop `mock` and the profile outside the demo). Otherwise a member keeps the old network
+namespace and, for example, the gateway answers 503 `unavailable` because the mock is unreachable.
 
 **Monthly partition maintenance** (usage and decision partitions ahead, and those past retention
 dropped). Schedule it daily; it is idempotent:

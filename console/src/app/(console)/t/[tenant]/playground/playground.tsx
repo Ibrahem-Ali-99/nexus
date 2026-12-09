@@ -112,7 +112,7 @@ export function Playground({ tenant, targets }: { tenant: string; targets: { val
       </form>
       <section aria-label="Response" className="rounded-md border border-rule bg-sheet p-4">
         <h2 className="mb-2 text-sm font-semibold">Response</h2>
-        <output aria-busy={busy} className="block min-h-24 whitespace-pre-wrap rounded-md bg-paper p-3 font-mono text-xs">{output || (busy ? "" : "Nothing sent yet.")}</output>
+        <output aria-busy={busy} className="block min-h-24 whitespace-pre-wrap overflow-x-auto p-3 font-mono text-xs">{output || (busy ? "" : "Nothing sent yet.")}</output>
         <p role="status" className="sr-only">{busy ? "Streaming the response" : output ? "Response complete" : ""}</p>
         {error ? <p role="alert" className="mt-2 text-sm text-stop">{error}</p> : null}
         {meta ? (

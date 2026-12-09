@@ -38,25 +38,44 @@ export default async function RouteDetail({ params }: { params: Promise<{ tenant
       <PageHeader
         title={name}
         description={live ? <>Live: version {live.version}. Clients call it as <Mono>model: &quot;{name}&quot;</Mono>.</> : "No version is live."}
-        actions={<Link href={`/t/${tenant}/routes`} className="text-sm text-signal underline-offset-2 hover:underline">All routes</Link>}
+        actions={<Link href={`/t/${tenant}/routes`} className="text-sm text-graphite hover:text-ink">All routes</Link>}
       />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-4">
+        <ol aria-label="Route history, newest first" className="relative space-y-4 before:absolute before:top-4 before:bottom-4 before:left-[9px] before:w-0.5 before:bg-rule">
           {versions.map((v) => {
             const evidence = activations.filter((a) => Number(a.details.version) === v.version);
+            const models = modelsOf(v.definition);
             return (
-              <Panel
-                key={v.version}
-                title={`Version ${v.version}`}
-                aside={v.active ? <State tone="pass">Live</State> : <State tone="neutral">Not live</State>}
-              >
-                <p className="mb-2 text-2xs text-graphite">Created {when(v.created_at)}</p>
-                <pre className="overflow-x-auto rounded-md bg-paper p-3 font-mono text-2xs">{JSON.stringify(v.definition, null, 2)}</pre>
-                {evidence.length ? <Evidence records={evidence} /> : null}
-              </Panel>
+              <li key={v.version} className="relative pl-8">
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-4 left-0 h-5 w-5 rounded-full border-[3px] ring-4 ring-paper ${v.active ? "border-signal bg-signal-wash" : "border-rule-strong bg-sheet"}`}
+                />
+                <Panel
+                  title={<span className="flex items-center gap-2">Version {v.version} {v.active ? <State tone="pass">Live</State> : <State tone="neutral">Not live</State>}</span>}
+                  aside={`Created ${when(v.created_at)}`}
+                >
+                  <dl className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+                    <div><dt className="text-2xs text-graphite">Strategy</dt><dd className="font-medium">{String(v.definition.strategy ?? "—")}</dd></div>
+                    {models.length ? (
+                      <div className="min-w-0">
+                        <dt className="text-2xs text-graphite">Models considered</dt>
+                        <dd className="mt-0.5 flex flex-wrap gap-1.5">
+                          {models.map((m) => <span key={m} className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-2xs ring-1 ring-rule">{m}</span>)}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  <details>
+                    <summary className="cursor-pointer text-2xs text-graphite hover:text-ink">Definition</summary>
+                    <pre className="mt-2 overflow-x-auto p-3 font-mono text-2xs">{JSON.stringify(v.definition, null, 2)}</pre>
+                  </details>
+                  {evidence.length ? <Evidence records={evidence} /> : null}
+                </Panel>
+              </li>
             );
           })}
-        </div>
+        </ol>
         <div className="space-y-4">
           <Panel title="Activate a version">
             <p className="mb-3 text-sm text-graphite">
@@ -104,6 +123,18 @@ export default async function RouteDetail({ params }: { params: Promise<{ tenant
       </div>
     </>
   );
+}
+
+/** Model aliases named anywhere in a route definition (models, candidates, rules), in order. */
+function modelsOf(definition: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown, key?: string) => {
+    if (typeof v === "string" && key && /^(model|models|candidates|fallback|fallbacks|default)$/.test(key) && !out.includes(v)) out.push(v);
+    else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v && typeof v === "object") Object.entries(v).forEach(([k, x]) => walk(x, k));
+  };
+  walk(definition);
+  return out;
 }
 
 function Evidence({ records }: { records: { seq: number; at: string; details: Record<string, unknown> }[] }) {

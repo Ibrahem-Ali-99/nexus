@@ -50,13 +50,3 @@ export async function signOut(): Promise<void> {
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
 }
-
-export async function setTheme(form: FormData): Promise<void> {
-  const value = String(form.get("theme"));
-  const jar = await cookies();
-  if (value === "light" || value === "dark") {
-    jar.set("nx_theme", value, { sameSite: "strict", path: "/", maxAge: 31_536_000 });
-  } else {
-    jar.delete("nx_theme");
-  }
-}

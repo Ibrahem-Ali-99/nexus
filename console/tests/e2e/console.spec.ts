@@ -73,9 +73,10 @@ test.describe("operator", () => {
 
   test("dark theme and mobile layout", async ({ page }) => {
     await page.goto(`/t/${TENANT}`);
-    await page.getByLabel("Theme").selectOption("dark");
-    await page.getByRole("button", { name: "Apply" }).click();
+    // The switch applies at once (no reload) and persists across navigation.
+    await page.getByRole("radio", { name: "Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByRole("radio", { name: "Dark theme" })).toHaveAttribute("aria-checked", "true");
     for (const path of ["", "/decisions", "/budgets"]) {
       await page.goto(`/t/${TENANT}${path}`);
       await accessible(page, `dark ${path}`);
@@ -84,8 +85,13 @@ test.describe("operator", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/t/${TENANT}/decisions`);
     await page.screenshot({ path: `${SHOTS}/mobile_decisions.png`, fullPage: true });
-    await page.getByLabel("Theme").selectOption("");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.getByRole("radio", { name: "System theme" }).click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+    // In System mode the page follows the operating system's scheme.
+    await page.emulateMedia({ colorScheme: "dark" });
+    const bg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--paper").trim());
+    expect(bg).toBe("#0d1117");
   });
 });
 
@@ -162,6 +168,9 @@ test("on a phone the navigation folds behind a menu button", async ({ page }) =>
   const nav = page.getByRole("navigation", { name: "Console" });
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   await expect(nav).toBeHidden();
+  // Nothing pushes the page wider than the phone: wide tables scroll inside their panel.
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await nav.getByRole("link", { name: "Decisions" }).click();

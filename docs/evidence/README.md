@@ -22,6 +22,7 @@ E2E_GALLERY=../docs/evidence/screenshots npx playwright test gallery.spec.ts   #
 | `states/` | Empty and not-found states |
 
 Every tenant page shows **synthetic** data: the `demo-synthetic` tenant, served by the mock
-provider and seeded by `scripts/seed_demo.py`. None of it is a MEASURED result. Each image was
+provider, seeded by `scripts/seed_demo.py` and given a labelled generated history by
+`scripts/seed_history.py`. None of it is a MEASURED result. Each image was
 checked: no credential, key or secret is visible. Keys and credentials appear only as stored
 prefixes, and the configuration page shows secrets only as "configured".

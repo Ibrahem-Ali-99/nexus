@@ -26,8 +26,8 @@ export function ActionForm({
     tone === "stop"
       ? "border border-stop text-stop hover:bg-stop/10"
       : tone === "plain"
-        ? "border border-rule hover:bg-signal-wash"
-        : "bg-signal text-sheet";
+        ? "border border-rule-strong bg-sheet hover:bg-raised"
+        : "bg-signal text-sheet hover:bg-signal-strong";
   return (
     <form
       action={run}
