@@ -33,7 +33,9 @@ refused "metrics not routed"       "$base/metrics"
 refused "readiness not routed"     "$base/readyz"
 refused "Grafana not routed"       "$base/grafana/"
 refused "Prometheus not routed"    "$base/prometheus/graph"
-expect 413 "oversized body refused"          -X POST -H 'content-type: application/json' --data-binary "@-" "$base/api/playground" < <(head -c 20000 /dev/zero | tr '\0' 'a')
+# Well over the 16 KB cap: a smaller excess can be answered by the console's own refusal
+# (no session) before the proxy reads past the cap; any body the console reads is cut at 16 KB.
+expect 413 "oversized body refused"          -X POST -H 'content-type: application/json' --data-binary "@-" "$base/api/playground" < <(head -c 200000 /dev/zero | tr '\0' 'a')
 expect 401 "playground needs a demo session" -X POST -H "origin: $base" -H 'content-type: application/json' -d '{}' "$base/api/playground"
 
 headers="$(curl -s ${CURL_OPTS:-} -D - -o /dev/null -m 10 "$base/login")"
