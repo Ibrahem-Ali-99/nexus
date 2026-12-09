@@ -18,12 +18,21 @@ expect() {
 }
 
 expect 200 "demo entry page"                 "$base/login"
-expect 404 "gateway API not public"          -X POST "$base/v1/chat/completions"
-expect 404 "model list not public"           "$base/v1/models"
-expect 404 "admin API not routed"            "$base/admin/v1/whoami"
-expect 404 "metrics not routed"              "$base/metrics"
-expect 404 "readiness not routed"            "$base/readyz"
-expect 404 "Grafana not routed"              "$base/grafana/"
+# Refused by the proxy itself: a 404 with an empty body. (The console's own not-found page is
+# also a 404, but has a body; it must not be what answers these paths.)
+refused() {
+  local what="$1"; shift
+  local got
+  got="$(curl -s ${CURL_OPTS:-} -o /dev/null -m 10 -w '%{http_code}:%{size_download}' "$@")"
+  if [[ "$got" == "404:0" ]]; then echo "ok    $what (refused at the proxy)"; else echo "FAIL  $what: expected 404:0 from the proxy, got $got"; failed=1; fi
+}
+refused "gateway API not public"   -X POST "$base/v1/chat/completions"
+refused "model list not public"    "$base/v1/models"
+refused "admin API not routed"     "$base/admin/v1/whoami"
+refused "metrics not routed"       "$base/metrics"
+refused "readiness not routed"     "$base/readyz"
+refused "Grafana not routed"       "$base/grafana/"
+refused "Prometheus not routed"    "$base/prometheus/graph"
 expect 413 "oversized body refused"          -X POST -H 'content-type: application/json' --data-binary "@-" "$base/api/playground" < <(head -c 70000 /dev/zero | tr '\0' 'a')
 expect 401 "playground needs a demo session" -X POST -H "origin: $base" -H 'content-type: application/json' -d '{}' "$base/api/playground"
 

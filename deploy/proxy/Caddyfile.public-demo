@@ -39,9 +39,13 @@
 		max_size 64KB
 	}
 
-	# Never public, even if a later change routes them by mistake.
-	@internal path /v1/* /admin/* /metrics* /readyz* /healthz* /livez* /grafana* /prometheus*
-	respond @internal 404
+	# Never public, even if a later change routes them by mistake. A handle block, not a bare
+	# respond: Caddy orders `handle` before `respond`, so a bare respond would never run. Handle
+	# blocks are mutually exclusive and tried in the order written.
+	@internal path /v1 /v1/* /admin /admin/* /metrics* /readyz* /healthz* /livez* /grafana* /prometheus*
+	handle @internal {
+		respond 404
+	}
 
 	handle {
 		encode zstd gzip
