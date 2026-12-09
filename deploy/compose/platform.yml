@@ -46,6 +46,9 @@ services:
     restart: "no"
 
   # Owns the shared network namespace; DNS names "gateway" and "prometheus" resolve to it.
+  # Members share this namespace; `restart: true` on their pod dependency makes Compose
+  # restart them whenever it recreates the pod (for example after a gateway image rebuild),
+  # so none is left in a stale namespace.
   pod:
     <<: *gateway-image
     command: ["python", "-c", "import signal; signal.pause()"]
@@ -67,7 +70,7 @@ services:
       NEXUS_OTLP_ENDPOINT: http://otel-collector:4318
     volumes: [gatewaydata:/app/data]
     depends_on:
-      pod: { condition: service_started }
+      pod: { condition: service_started, restart: true }
       migrate: { condition: service_completed_successfully }
       pgbouncer: { condition: service_started }
       valkey: { condition: service_healthy }
@@ -94,6 +97,7 @@ services:
       CONSOLE_PLAYGROUND_KEY: ${CONSOLE_PLAYGROUND_KEY:-}
       CONSOLE_PLAYGROUND_TENANT: ${CONSOLE_PLAYGROUND_TENANT:-}
     depends_on:
+      pod: { condition: service_started, restart: true }
       gateway: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
@@ -129,6 +133,7 @@ services:
     extra_hosts: !reset []
     volumes: !override ["./prometheus/platform.yml:/etc/prometheus/prometheus.yml:ro"]
     depends_on:
+      pod: { condition: service_started, restart: true }
       gateway: { condition: service_started }
 
   # Demo profile: the deterministic mock provider, on the gateway's loopback (the registry's
@@ -139,6 +144,7 @@ services:
     network_mode: service:pod
     command: ["python", "-m", "nexus.providers.mock", "--host", "127.0.0.1", "--port", "9100"]
     depends_on:
+      pod: { condition: service_started, restart: true }
       gateway: { condition: service_started }
     restart: unless-stopped
 
