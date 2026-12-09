@@ -557,7 +557,9 @@ class EndpointExecutor:
         try:
             body = response.json()
             text = str(body["choices"][0]["message"]["content"] or "")
-            chosen = str(body.get("model") or arm.model)
+            # Through a NEXUS gateway the served alias is in x-nexus-model; the body carries
+            # the upstream's own model name, which is not what the prices are keyed by.
+            chosen = str(response.headers.get("x-nexus-model") or body.get("model") or arm.model)
             usage = body.get("usage") or {}
             prompt = int(usage.get("prompt_tokens", 0))
             completion = int(usage.get("completion_tokens", 0))

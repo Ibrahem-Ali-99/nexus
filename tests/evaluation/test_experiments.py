@@ -559,8 +559,9 @@ def test_endpoint_executor_sends_route_arms_to_the_routes_decision(tmp_path: Pat
         sent.append(model)
         return httpx.Response(
             200,
+            headers={"x-nexus-model": model},  # the gateway's served alias
             json={
-                "model": model,
+                "model": "upstream-name",
                 "choices": [{"message": {"content": "tok0"}}],
                 "usage": {"prompt_tokens": 4, "completion_tokens": 1},
             },
