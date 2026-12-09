@@ -23,15 +23,24 @@ export type DemoConfig = {
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
 /** Reads and validates the demo settings; throws on a misconfiguration (fail closed). */
-export function demoConfig(env: Record<string, string | undefined> = process.env): DemoConfig {
+export function demoConfig(
+  env: Record<string, string | undefined> = process.env,
+): DemoConfig {
   const viewerToken = env.CONSOLE_DEMO_VIEWER_TOKEN ?? "";
-  if (viewerToken.length < 16 || viewerToken.length > 512) throw new Error("CONSOLE_DEMO_VIEWER_TOKEN is not set");
+  if (viewerToken.length < 16 || viewerToken.length > 512)
+    throw new Error("CONSOLE_DEMO_VIEWER_TOKEN is not set");
   const models = (env.CONSOLE_DEMO_MODELS ?? "")
     .split(",")
     .map((m) => m.trim())
     .filter(Boolean);
-  if (models.length === 0 || !models.every((m) => NAME.test(m))) throw new Error("CONSOLE_DEMO_MODELS must list the approved mock models");
-  return { viewerToken, models: new Set(models), maxTokens: 128, maxPrompt: 1000 };
+  if (models.length === 0 || !models.every((m) => NAME.test(m)))
+    throw new Error("CONSOLE_DEMO_MODELS must list the approved mock models");
+  return {
+    viewerToken,
+    models: new Set(models),
+    maxTokens: 128,
+    maxPrompt: 1000,
+  };
 }
 
 /** The visitor's address as the reverse proxy saw it. Caddy, with no trusted proxies configured,
@@ -41,7 +50,10 @@ export function demoConfig(env: Record<string, string | undefined> = process.env
 export function clientAddress(headers: Headers): string {
   const forwarded = headers.get("x-forwarded-for");
   if (!forwarded) return "direct";
-  const parts = forwarded.split(",").map((p) => p.trim()).filter(Boolean);
+  const parts = forwarded
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
   const address = parts.at(-1)?.slice(0, 64) ?? "direct";
   return ipv6Prefix(address) ?? address;
 }
@@ -53,9 +65,15 @@ function ipv6Prefix(address: string): string | null {
   const [head, tail] = address.split("::");
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
-  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
+  const groups =
+    tail === undefined
+      ? left
+      : [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
   if (groups.length !== 8) return null;
-  return `${groups.slice(0, 4).map((g) => g.toLowerCase().replace(/^0+(?=.)/, "")).join(":")}::/64`;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.toLowerCase().replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }
 
 /** Fixed-window counter per key plus a global ceiling, in process memory. One console replica
@@ -74,7 +92,8 @@ export class WindowLimiter {
 
   /** True if the call is allowed (and counted); false if a limit is reached. */
   take(key: string, now = Date.now()): boolean {
-    if (now - this.global.start >= this.windowMs) this.global = { start: now, count: 0 };
+    if (now - this.global.start >= this.windowMs)
+      this.global = { start: now, count: 0 };
     if (this.global.count >= this.total) return false;
     let entry = this.hits.get(key);
     if (!entry || now - entry.start >= this.windowMs) {
@@ -90,7 +109,8 @@ export class WindowLimiter {
   }
 
   private sweep(now: number): void {
-    for (const [key, entry] of this.hits) if (now - entry.start >= this.windowMs) this.hits.delete(key);
+    for (const [key, entry] of this.hits)
+      if (now - entry.start >= this.windowMs) this.hits.delete(key);
   }
 }
 
@@ -113,3 +133,20 @@ export class Gate {
 export const playgroundLimiter = new WindowLimiter(10, 120, 60_000);
 export const playgroundGate = new Gate(4);
 export const sessionLimiter = new WindowLimiter(5, 300, 60_000);
+/** Anonymous page views (documents, RSC payloads, prefetches, server actions): generous enough
+ * that browsing never meets it (a page with its prefetches is about ten requests), tight enough
+ * that one visitor cannot turn page views into unbounded admin API reads. The global ceiling is
+ * far below the measured capacity of the stack (about 850 requests a second). */
+export const pageLimiter = new WindowLimiter(180, 6000, 60_000);
+
+/** True if this request may proceed in public demo mode. The playground has its own, tighter
+ * limiter; static assets never reach the proxy. */
+export function allowPageView(
+  pathname: string,
+  headers: Headers,
+  limiter: WindowLimiter = pageLimiter,
+  now = Date.now(),
+): boolean {
+  if (pathname === "/api/playground") return true;
+  return limiter.take(clientAddress(headers), now);
+}

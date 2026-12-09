@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clientAddress, demoConfig, Gate, publicDemo, WindowLimiter } from "@/lib/demo";
+import {
+  allowPageView,
+  clientAddress,
+  demoConfig,
+  Gate,
+  publicDemo,
+  WindowLimiter,
+} from "@/lib/demo";
 
 describe("public demo configuration", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -15,10 +22,25 @@ describe("public demo configuration", () => {
 
   it("fails closed without a viewer token or an approved model list", () => {
     expect(() => demoConfig({})).toThrow();
-    expect(() => demoConfig({ CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40) })).toThrow();
-    expect(() => demoConfig({ CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40), CONSOLE_DEMO_MODELS: " , " })).toThrow();
-    expect(() => demoConfig({ CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40), CONSOLE_DEMO_MODELS: "ok,bad model" })).toThrow();
-    const config = demoConfig({ CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40), CONSOLE_DEMO_MODELS: "support, demo/fast-eu" });
+    expect(() =>
+      demoConfig({ CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40) }),
+    ).toThrow();
+    expect(() =>
+      demoConfig({
+        CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40),
+        CONSOLE_DEMO_MODELS: " , ",
+      }),
+    ).toThrow();
+    expect(() =>
+      demoConfig({
+        CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40),
+        CONSOLE_DEMO_MODELS: "ok,bad model",
+      }),
+    ).toThrow();
+    const config = demoConfig({
+      CONSOLE_DEMO_VIEWER_TOKEN: "x".repeat(40),
+      CONSOLE_DEMO_MODELS: "support, demo/fast-eu",
+    });
     expect([...config.models]).toEqual(["support", "demo/fast-eu"]);
     expect(config.maxTokens).toBeLessThanOrEqual(128);
   });
@@ -26,16 +48,26 @@ describe("public demo configuration", () => {
 
 describe("client address", () => {
   it("takes the entry the proxy appended, not a spoofed first one", () => {
-    expect(clientAddress(new Headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" }))).toBe("203.0.113.9");
-    expect(clientAddress(new Headers({ "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
+    expect(
+      clientAddress(new Headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" })),
+    ).toBe("203.0.113.9");
+    expect(
+      clientAddress(new Headers({ "x-forwarded-for": "203.0.113.9" })),
+    ).toBe("203.0.113.9");
     expect(clientAddress(new Headers())).toBe("direct");
   });
   it("keys IPv6 clients by their /64, so rotating addresses in it does not help", () => {
-    const a = clientAddress(new Headers({ "x-forwarded-for": "2001:db8:1:2:aaaa::1" }));
-    const b = clientAddress(new Headers({ "x-forwarded-for": "2001:0db8:0001:0002:ffff:1:2:3" }));
+    const a = clientAddress(
+      new Headers({ "x-forwarded-for": "2001:db8:1:2:aaaa::1" }),
+    );
+    const b = clientAddress(
+      new Headers({ "x-forwarded-for": "2001:0db8:0001:0002:ffff:1:2:3" }),
+    );
     expect(a).toBe("2001:db8:1:2::/64");
     expect(b).toBe(a);
-    expect(clientAddress(new Headers({ "x-forwarded-for": "2001:db8:1:3::1" }))).not.toBe(a);
+    expect(
+      clientAddress(new Headers({ "x-forwarded-for": "2001:db8:1:3::1" })),
+    ).not.toBe(a);
   });
 });
 
@@ -66,5 +98,28 @@ describe("concurrency gate", () => {
     expect(gate.enter()).toBe(false);
     gate.leave();
     expect(gate.enter()).toBe(true);
+  });
+});
+
+describe("page view limit", () => {
+  const h = (ip: string) => new Headers({ "x-forwarded-for": ip });
+  it("lets normal browsing through and stops a flood from one visitor only", () => {
+    const limiter = new WindowLimiter(180, 6000, 60_000);
+    for (let i = 0; i < 180; i++)
+      expect(
+        allowPageView("/t/x/decisions", h("203.0.113.9"), limiter, 0),
+      ).toBe(true);
+    expect(allowPageView("/t/x/decisions", h("203.0.113.9"), limiter, 1)).toBe(
+      false,
+    );
+    expect(allowPageView("/t/x", h("198.51.100.7"), limiter, 1)).toBe(true);
+    expect(allowPageView("/t/x", h("203.0.113.9"), limiter, 60_000)).toBe(true); // next window
+  });
+  it("leaves the playground to its own limiter", () => {
+    const limiter = new WindowLimiter(0, 0, 60_000);
+    expect(allowPageView("/api/playground", h("203.0.113.9"), limiter, 0)).toBe(
+      true,
+    );
+    expect(allowPageView("/login", h("203.0.113.9"), limiter, 0)).toBe(false);
   });
 });
