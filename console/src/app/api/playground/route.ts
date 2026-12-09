@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { currentSession } from "@/lib/admin";
+import { admin, AdminError, currentSession } from "@/lib/admin";
+import type { Whoami } from "@/lib/types";
 
 /** Streams a chat completion through the gateway with a server-held API key of the demo
  * tenant. The key never reaches the browser; only tenant admins and operators may use it,
@@ -28,7 +29,15 @@ export async function POST(request: NextRequest) {
   }
   const session = await currentSession();
   if (!session) return NextResponse.json({ error: "sign in first" }, { status: 401 });
-  if (session.role === "viewer") return NextResponse.json({ error: "viewers cannot send requests" }, { status: 403 });
+  // The cookie alone is not proof: a revoked credential must stop working here too.
+  let who: Whoami;
+  try {
+    who = await admin<Whoami>("GET", "/admin/v1/whoami", undefined, session);
+  } catch (error) {
+    if (error instanceof AdminError) return NextResponse.json({ error: "your credential is no longer valid" }, { status: 401 });
+    throw error;
+  }
+  if (who.role === "viewer") return NextResponse.json({ error: "viewers cannot send requests" }, { status: 403 });
   const key = process.env.CONSOLE_PLAYGROUND_KEY;
   const tenant = process.env.CONSOLE_PLAYGROUND_TENANT;
   if (!key || !tenant) return NextResponse.json({ error: "the playground is not configured" }, { status: 503 });
@@ -38,7 +47,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "invalid JSON" }, { status: 400 });
   }
-  if (body.tenant !== tenant || (session.tenantId && session.tenantId !== tenant)) {
+  if (body.tenant !== tenant || (who.tenant_id && who.tenant_id !== tenant)) {
     return NextResponse.json({ error: "the playground only serves its configured tenant" }, { status: 403 });
   }
   if (typeof body.model !== "string" || !MODEL.test(body.model)) return NextResponse.json({ error: "choose a model or route" }, { status: 422 });

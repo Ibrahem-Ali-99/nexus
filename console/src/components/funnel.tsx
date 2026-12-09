@@ -39,7 +39,9 @@ export function Funnel({
         </thead>
         <tbody>
           {candidates.map((c) => {
-            const stop = stages.findIndex((s) => s.code === c.status);
+            // A status the console does not know still stops the track (at the last column).
+            const known = stages.findIndex((s) => s.code === c.status);
+            const stop = c.status === "eligible" ? -1 : known === -1 ? stages.length - 1 : known;
             const isChosen = c.model === chosen;
             const stroke = isChosen ? "var(--signal)" : c.status === "eligible" ? "var(--graphite)" : "var(--rule)";
             return (
@@ -51,7 +53,8 @@ export function Funnel({
                   const passed = stop === -1 || i < stop;
                   const here = i === stop;
                   return (
-                    <td key={s.code} className="relative h-9 px-0 text-center" aria-label={here ? `excluded by ${s.label}` : passed ? `passed ${s.label}` : "not reached"}>
+                    <td key={s.code} className="relative h-9 px-0 text-center">
+                      <span className="sr-only">{here ? `excluded by ${s.label}` : passed ? `passed ${s.label}` : "not reached"}</span>
                       {passed || here ? (
                         <span
                           aria-hidden="true"

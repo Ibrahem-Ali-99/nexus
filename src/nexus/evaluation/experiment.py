@@ -561,11 +561,20 @@ class EndpointExecutor:
             # the upstream's own model name, which is not what the prices are keyed by.
             chosen = str(response.headers.get("x-nexus-model") or body.get("model") or arm.model)
             usage = body.get("usage") or {}
-            prompt = int(usage.get("prompt_tokens", 0))
-            completion = int(usage.get("completion_tokens", 0))
+            prompt = usage.get("prompt_tokens", 0)
+            completion = usage.get("completion_tokens", 0)
+            # Negative or non-integer counts would lower the recorded spend and lift the cap.
+            if not all(type(n) is int and n >= 0 for n in (prompt, completion)):
+                raise ValueError("usage counts must be non-negative integers")
         except (ValueError, KeyError, IndexError, TypeError):
             await spend.settle(hold, hold)  # unknown usage: keep the worst case as spent
             return _failed(arm, item, latency, "malformed_response")
+        # The reply must come from a model this arm may use; otherwise it would be credited to
+        # the wrong model (and priced at its rate). Keep the worst case as spent and stop.
+        allowed = {arm.model} if arm.model is not None else set(arm.policy.candidates)  # type: ignore[union-attr]
+        if chosen not in allowed:
+            await spend.settle(hold, hold, stop=True)
+            return _failed(arm, item, latency, "served_model_mismatch", chosen)
         price = config.prices.get(chosen)
         if price is None:  # served by something unpriced: stop spending
             await spend.settle(hold, hold, stop=True)
@@ -651,6 +660,7 @@ async def run_experiment(
         "budget_exhausted",
         "unpriced_model",
         "usage_exceeded_reservation",
+        "served_model_mismatch",
     }
     if stopped:  # later arms would look worse only because the run stopped: no verdicts
         msg = f"the run stopped early ({', '.join(sorted(stopped))}); no report is produced"

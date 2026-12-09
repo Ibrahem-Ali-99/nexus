@@ -887,9 +887,12 @@ class ChatPipeline:
         if cache_key is not None and self._cache is not None and completion.usage is not None:
             headers["x-nexus-cache"] = "miss"
             choice = (completion.body.get("choices") or [{}])[0]
-            # max_tokens is part of the key, so a length-capped reply is that request's exact
-            # answer; filtered or tool-call output is never cached.
-            if choice.get("finish_reason") in {"stop", "length"}:
+            # A reply cut by the request's own max_tokens (part of the key) is that request's
+            # exact answer; one cut by a deployment's limit is not. Filtered or tool-call
+            # output is never cached.
+            capped = prepared.request.requested_output_tokens > 0
+            finish = choice.get("finish_reason")
+            if finish == "stop" or (finish == "length" and capped):
                 deployment = prepared.deployment
                 entry = CachedResponse(
                     body=completion.body, deployment=deployment.alias,

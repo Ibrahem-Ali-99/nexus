@@ -130,10 +130,11 @@ Only in response to actions: drawer opens (120 ms), streaming tokens appear in t
 | React | 19.3.1 | required by Next 16 |
 | TypeScript | strict | |
 | Tailwind CSS | 4.3.5 | tokens as CSS variables with `@theme` |
-| React Aria Components | 1.22.1 | accessible primitives (dialog, table, menu, combobox) without imposing a look; 1.23 is in cool-down |
-| Recharts | 3.11.2 | charts; accessible layer added via table alternatives |
+| Native elements | | the current controls (select, table, form) need no component library; React Aria stays the choice if dialogs or comboboxes are added |
+| Charts | own SVG | single-series columns with hover titles and table equivalents; no chart dependency |
+| ESLint + eslint-config-next | 10.16.0 / 16.4.6 | lint |
 | Vitest + Testing Library | 5.1.2 | unit |
-| Playwright + axe-core | 1.65.1 | end-to-end and accessibility |
+| Playwright + axe-core | 1.65.2 / 4.14.1 | end-to-end and accessibility |
 
 No analytics, no telemetry, no external fonts or CDNs at runtime.
 

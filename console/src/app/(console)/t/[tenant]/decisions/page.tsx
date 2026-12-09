@@ -31,8 +31,10 @@ export default async function Decisions({
     (d) => (!q.reason || d.reason_code === q.reason) && (!q.model || d.chosen === q.model),
   );
   const last = all.at(-1);
-  const reasons = [...new Set(all.map((d) => d.reason_code))].sort();
-  const models = [...new Set(all.map((d) => d.chosen).filter(Boolean) as string[])].sort();
+  // The active filter stays selectable even when this page holds none of its values.
+  const reasons = [...new Set([...all.map((d) => d.reason_code), ...(q.reason ? [q.reason] : [])])].sort();
+  const models = [...new Set([...(all.map((d) => d.chosen).filter(Boolean) as string[]), ...(q.model ? [q.model] : [])])].sort();
+  const filters = `${q.reason ? `&reason=${encodeURIComponent(q.reason)}` : ""}${q.model ? `&model=${encodeURIComponent(q.model)}` : ""}`;
   return (
     <>
       <PageHeader
@@ -61,7 +63,11 @@ export default async function Decisions({
       </form>
       <Panel>
         {shown.length === 0 ? (
-          <Empty>No decisions match. Send a request through the gateway or clear the filters.</Empty>
+          <Empty>
+            {all.length === 0
+              ? "No decisions yet. Send a request through the gateway."
+              : "None of the decisions on this page match. Try older decisions or clear the filters."}
+          </Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="tabular w-full min-w-[760px] text-sm">
@@ -110,7 +116,7 @@ export default async function Decisions({
       {last && all.length === PAGE ? (
         <Link
           className="mt-3 inline-block text-sm font-medium text-signal underline-offset-2 hover:underline"
-          href={`/t/${tenant}/decisions?before=${encodeURIComponent(last.ts)}&before_id=${last.request_id}`}
+          href={`/t/${tenant}/decisions?before=${encodeURIComponent(last.ts)}&before_id=${last.request_id}${filters}`}
         >
           Older decisions
         </Link>

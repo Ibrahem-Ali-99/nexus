@@ -66,7 +66,7 @@ function Totals({ usage, days, budget }: { usage: Usage; days: string[]; budget:
           <Stat
             label="Budget headroom"
             value={budget ? usd(budget.headroom_usd) : "—"}
-            note={budget ? `of ${usd(budget.limit_usd)}, ${budget.mode}` : "no tenant budget"}
+            note={budget ? `of ${usd(budget.limit_usd)} this month (UTC), ${budget.mode}` : "no tenant budget"}
           />
         </dl>
       </Panel>

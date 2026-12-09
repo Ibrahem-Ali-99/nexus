@@ -69,6 +69,12 @@ uv run python -m nexus.evaluation.experiments compare <baseline-run-dir> <candid
 
 Shadow policies are managed under `/admin/v1/tenants/{id}/shadow-policies` (ADR-024). Results are MEASURED offline or PREDICTED, never production improvements.
 
+## Management console and demo environment
+
+`console/` is a Next.js management console: an overview, a streaming playground, models, routing policies with gated activation, decisions with the constraint funnel, shadow policies, usage and cost, budgets and limits, reliability, tenants and projects, access, the audit trail with chain verification, experiments and platform health. Admin credentials stay on the console server (encrypted HttpOnly session); the admin API enforces every permission. See [console/README.md](console/README.md) and [docs/FRONTEND_SPEC.md](docs/FRONTEND_SPEC.md).
+
+`scripts/seed_demo.py` builds the **demo-synthetic** tenant on the mock provider. Its traffic and its evaluation runs are synthetic: they describe the mock, not any real model, and are not MEASURED benchmark results.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) ≥ 0.9 (installs the pinned Python 3.12 automatically)

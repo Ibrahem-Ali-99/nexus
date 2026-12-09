@@ -29,7 +29,7 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
     <>
       <PageHeader
         title="Budgets and limits"
-        description="Monthly (UTC) budgets: hard budgets refuse requests that would exceed them, soft budgets alert. Every attempt reserves its worst case first, so concurrent requests cannot overspend."
+        description="Monthly (UTC) budgets: hard budgets refuse requests that would exceed them, soft budgets only alert. Each attempt reserves its worst case first, so concurrent requests cannot overspend a hard budget."
       />
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Tenant budget" aside={budget.ok ? `period from ${budget.data.period_start}` : undefined}>
@@ -64,7 +64,7 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
               <input type="hidden" name="tenant" value={tenant} />
               {(["requests_per_minute", "tokens_per_minute", "max_concurrency"] as const).map((f) => (
                 <label key={f} className="flex flex-col gap-1 text-sm">
-                  <span className="text-2xs text-graphite">{f.replaceAll("_", " ")}</span>
+                  <span className="text-2xs text-graphite">{({ requests_per_minute: "Requests / minute", tokens_per_minute: "Tokens / minute", max_concurrency: "Concurrent requests" } as const)[f]}</span>
                   <input name={f} inputMode="numeric" defaultValue={tenantLimits?.[f] ?? ""} placeholder="none" className="w-28 rounded-md border border-rule bg-sheet px-2 py-1" />
                 </label>
               ))}
@@ -91,8 +91,10 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
                       <td className="py-1.5 text-right">{usd(b.data.limit_usd, 6)}</td>
                       <td className="py-1.5"><BudgetState b={b.data} /></td>
                     </>
-                  ) : (
+                  ) : b.error.status === 404 ? (
                     <td colSpan={5} className="py-1.5 text-graphite">no budget</td>
+                  ) : (
+                    <td colSpan={5} className="py-1.5 text-stop">could not load ({b.error.status})</td>
                   )}
                 </tr>
               ))}
@@ -123,15 +125,23 @@ export default async function Budgets({ params }: { params: Promise<{ tenant: st
   );
 }
 
+/** Share of the limit spent or reserved; a zero limit is fully used, never divided by a stand-in. */
+function usedShare(b: Budget): number {
+  const limit = Number(b.limit_usd);
+  const used = Number(b.spent_usd) + Number(b.reserved_usd);
+  return limit > 0 ? used / limit : 1;
+}
+
 function BudgetState({ b }: { b: Budget }) {
-  const used = (Number(b.spent_usd) + Number(b.reserved_usd)) / Number(b.limit_usd || 1);
+  const used = usedShare(b);
   if (used >= 1) return <State tone="stop">{b.mode === "hard" ? "Exhausted" : "Over limit"}</State>;
   if (used >= Number(b.soft_alert_ratio)) return <State tone="hold">Past alert ratio</State>;
   return <State tone="pass">Within budget</State>;
 }
 
 function BudgetView({ b }: { b: Budget }) {
-  const used = Math.min((Number(b.spent_usd) + Number(b.reserved_usd)) / Number(b.limit_usd || 1), 1);
+  const actual = usedShare(b);
+  const used = Math.min(actual, 1);
   return (
     <>
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -140,10 +150,10 @@ function BudgetView({ b }: { b: Budget }) {
         <Stat label="Headroom" value={usd(b.headroom_usd)} />
         <Stat label="Limit" value={usd(b.limit_usd)} note={`${b.mode}, alert at ${Math.round(Number(b.soft_alert_ratio) * 100)}%`} />
       </dl>
-      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used * 100)} aria-label="Budget used">
+      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used * 100)} aria-valuetext={`${(actual * 100).toFixed(2)}% of the limit used`} aria-label="Budget used">
         <div className={`h-2 rounded-full ${used >= 1 ? "bg-stop" : used >= Number(b.soft_alert_ratio) ? "bg-hold" : "bg-signal"}`} style={{ width: `${Math.max(used * 100, used > 0 ? 1 : 0)}%` }} />
       </div>
-      <p className="mt-1 flex justify-between text-2xs text-graphite"><span>{(used * 100).toFixed(2)}% used</span><BudgetState b={b} /></p>
+      <p className="mt-1 flex justify-between text-2xs text-graphite"><span>{(actual * 100).toFixed(2)}% used</span><BudgetState b={b} /></p>
     </>
   );
 }

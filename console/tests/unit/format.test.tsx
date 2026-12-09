@@ -27,7 +27,7 @@ describe("constraint funnel", () => {
         ]}
       />,
     );
-    expect(screen.getByLabelText("excluded by Tenant region")).toBeInTheDocument();
+    expect(screen.getByText("excluded by Tenant region")).toBeInTheDocument();
     expect(screen.getByText(/Chosen/)).toBeInTheDocument();
     expect(screen.getAllByText(/Tenant region/).length).toBeGreaterThan(1);
   });

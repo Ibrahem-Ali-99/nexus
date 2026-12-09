@@ -486,7 +486,7 @@ def test_an_unpriced_served_model_stops_the_run(tmp_path: Path) -> None:
             200, json={"model": "paid-model", "choices": [{"message": {"content": "x"}}]}
         )
 
-    with pytest.raises(ExperimentError, match="unpriced_model"):
+    with pytest.raises(ExperimentError, match="served_model_mismatch"):
         asyncio.run(
             run_experiment(
                 config, _jsonl(tmp_path, 3), EndpointExecutor("k", httpx.MockTransport(handler))
@@ -593,3 +593,34 @@ def test_endpoint_executor_sends_route_arms_to_the_routes_decision(tmp_path: Pat
     unpriced = raw | {"prices": {"mock-echo": {"input_per_mtok": 1.0, "output_per_mtok": 2.0}}}
     with pytest.raises(ExperimentError, match="cheap"):
         parse_config(unpriced)
+
+
+@pytest.mark.parametrize(
+    ("usage", "model", "error"),
+    [
+        ({"prompt_tokens": 4, "completion_tokens": -1_000_000}, "mock-echo", "malformed_response"),
+        ({"prompt_tokens": 4.5, "completion_tokens": 1}, "mock-echo", "malformed_response"),
+        ({"prompt_tokens": 4, "completion_tokens": 1}, "mock-other", "served_model_mismatch"),
+    ],
+)
+def test_endpoint_executor_distrusts_usage_and_served_model(
+    tmp_path: Path, usage: dict[str, Any], model: str, error: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"model": model, "choices": [{"message": {"content": "tok0"}}], "usage": usage},
+        )
+
+    raw = _endpoint_config()
+    raw["prices"] |= {"mock-other": {"input_per_mtok": 0.01, "output_per_mtok": 0.01}}
+    run = run_experiment(
+        parse_config(raw), _jsonl(tmp_path, 1), EndpointExecutor("k", httpx.MockTransport(handler))
+    )
+    if error == "served_model_mismatch":  # stops the run: no verdicts on misattributed results
+        with pytest.raises(ExperimentError, match=error):
+            asyncio.run(run)
+        return
+    _, outcomes = asyncio.run(run)
+    assert [o.error for o in outcomes] == [error]
+    assert all(o.cost_usd is None or o.cost_usd >= 0 for o in outcomes)

@@ -30,7 +30,8 @@ export async function signIn(_: SignInState, form: FormData): Promise<SignInStat
     return { error: "The admin API is not reachable. Start the gateway and try again." };
   }
   const cap = Date.now() + SESSION_HOURS * 3_600_000;
-  const expiresAt = who.expires_at ? Math.min(cap, Date.parse(who.expires_at)) : cap;
+  const credentialEnd = who.expires_at ? Date.parse(who.expires_at) : Number.NaN;
+  const expiresAt = Number.isFinite(credentialEnd) ? Math.min(cap, credentialEnd) : cap;
   (await cookies()).set(
     SESSION_COOKIE,
     seal({ token, role: who.role, tenantId: who.tenant_id, kind: who.kind, expiresAt }),
