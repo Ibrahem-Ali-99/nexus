@@ -84,12 +84,17 @@ class DeploymentSource(Protocol):
 class RouteSource(Protocol):
     async def active(self, tenant_id: uuid.UUID) -> Mapping[str, ActiveRoute]: ...
 
+    def shadow_permit(self, tenant_id: uuid.UUID, shadow: Shadow) -> bool: ...
+
 
 class NoRoutes:
     """A route source without routes: every ``model`` is a concrete alias (static)."""
 
     async def active(self, tenant_id: uuid.UUID) -> Mapping[str, ActiveRoute]:
         return {}
+
+    def shadow_permit(self, tenant_id: uuid.UUID, shadow: Shadow) -> bool:
+        return False
 
 
 class UsageSink(Protocol):
@@ -316,6 +321,7 @@ class ChatPipeline:
             if active is not None and active.shadow is not None:
                 shadow = self._shadow(
                     active.shadow,
+                    tenant_id=principal.tenant_id,
                     request_id=request_id,
                     requested=request.model,
                     deployments=deployments,
@@ -374,6 +380,7 @@ class ChatPipeline:
         self,
         shadow: Shadow,
         *,
+        tenant_id: uuid.UUID,
         request_id: uuid.UUID,
         requested: str,
         deployments: Mapping[str, Deployment],
@@ -383,6 +390,9 @@ class ChatPipeline:
         """The shadow policy's decision for a sampled request (M7). Pure computation, no
         provider call; any failure is counted and dropped, never affecting the request."""
         if not shadow_sampled(shadow.name, request_id, shadow.sample_rate):
+            return None
+        if not self._routes.shadow_permit(tenant_id, shadow):  # the strict cap (0009)
+            self._metrics.shadow.labels("no_lease").inc()
             return None
         try:
             result = shadow_decision(

@@ -9,6 +9,7 @@ revocation until pub/sub arrives).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -37,14 +38,31 @@ FROM nexus.route_active AS a
 JOIN nexus.route AS r USING (tenant_id, name, version)
 """
 
-# Shadow policies that may still record (M7): enabled, unexpired and under their decision cap.
-# The cap is checked against the cached count, so a replica may record up to one cache TTL of
-# decisions past it (documented; the count itself is exact).
+# Shadow policies that may still record (M7): enabled, unexpired, not yet full (a replica may
+# still hold leases after the last one was granted). The cap
+# itself is enforced by leases (migration 0009), not by this cached view.
 SHADOW_QUERY = """
-SELECT name, target_route, definition, sample_rate
+SELECT name, target_route, definition, sample_rate, created_at
 FROM nexus.shadow_policy
 WHERE enabled AND expires_at > now() AND decisions_recorded < max_decisions
 """
+
+# Take up to $3 decisions from the policy's remaining cap; returns how many were granted.
+# The row lock serialises replicas; the CHECK (decisions_leased <= max_decisions) backs it.
+LEASE_QUERY = """
+WITH current AS (
+    SELECT decisions_leased AS old, max_decisions
+    FROM nexus.shadow_policy
+    WHERE name = $1 AND created_at = $2 AND enabled AND expires_at > now()
+    FOR UPDATE
+)
+UPDATE nexus.shadow_policy AS s
+SET decisions_leased = current.old + LEAST($3::bigint, current.max_decisions - current.old)
+FROM current
+WHERE s.name = $1 AND s.created_at = $2 AND current.old < current.max_decisions
+RETURNING s.decisions_leased - current.old
+"""
+SHADOW_LEASE_SIZE = 16  # decisions per lease: one Postgres round trip per 16 shadowed requests
 
 
 @dataclass(frozen=True)
@@ -58,6 +76,7 @@ class Shadow:
     target_route: str
     policy: RoutePolicy
     sample_rate: float
+    created_at: datetime | None = None  # identifies this incarnation of the name for leases
 
 
 @dataclass(frozen=True)
@@ -109,6 +128,10 @@ class RouteStore:
         # hold the state the invalidation was about).
         self._generation = 0
         self._cache: dict[uuid.UUID, tuple[float, dict[str, ActiveRoute]]] = {}
+        # Shadow decision leases (migration 0009): decisions this replica may still record.
+        self._leases: dict[tuple[uuid.UUID, str, datetime | None], int] = {}
+        self._leasing: set[tuple[uuid.UUID, str, datetime | None]] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     async def active(self, tenant_id: uuid.UUID) -> dict[str, ActiveRoute]:
         now = self._clock()
@@ -161,11 +184,46 @@ class RouteStore:
                 )
                 continue
             routes[target.name] = replace(
-                target, shadow=Shadow(row["name"], target.name, policy, float(row["sample_rate"]))
+                target,
+                shadow=Shadow(
+                    row["name"],
+                    target.name,
+                    policy,
+                    float(row["sample_rate"]),
+                    row["created_at"],
+                ),
             )
         if generation == self._generation:
             self._cache[tenant_id] = (now + self._ttl, routes)
         return routes
+
+    def shadow_permit(self, tenant_id: uuid.UUID, shadow: Shadow) -> bool:
+        """Spend one leased shadow decision; never waits. Without a lease the request is simply
+        not shadowed while a lease is fetched in the background (shadows are best effort, the
+        cap is strict: the sum of all replicas' leases never exceeds max_decisions)."""
+        key = (tenant_id, shadow.name, shadow.created_at)
+        left = self._leases.get(key, 0)
+        if left <= SHADOW_LEASE_SIZE // 4 and key not in self._leasing:
+            self._leasing.add(key)
+            task = asyncio.get_running_loop().create_task(self._lease(key))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        if left <= 0:
+            return False
+        self._leases[key] = left - 1
+        return True
+
+    async def _lease(self, key: tuple[uuid.UUID, str, datetime | None]) -> None:
+        tenant_id, name, created_at = key
+        try:
+            async with unavailable_as_error(), self._database.tenant_transaction(tenant_id) as conn:
+                granted = await conn.fetchval(LEASE_QUERY, name, created_at, SHADOW_LEASE_SIZE)
+            if granted:
+                self._leases[key] = self._leases.get(key, 0) + int(granted)
+        except Exception:  # best effort: the next sampled request retries
+            log.warning("shadow lease not taken", exc_info=True, extra={"nexus": {"shadow": name}})
+        finally:
+            self._leasing.discard(key)
 
     def invalidate(self, tenant_id: uuid.UUID | None = None) -> None:
         self._generation += 1

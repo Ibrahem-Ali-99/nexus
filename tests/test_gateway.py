@@ -35,7 +35,7 @@ from nexus.pipeline.chat import ChatPipeline
 from nexus.pipeline.drain import Drain
 from nexus.policy import selection
 from nexus.policy.model import Deployment, Price
-from nexus.policy.routes_store import ActiveRoute
+from nexus.policy.routes_store import ActiveRoute, Shadow
 from nexus.providers import mock
 from nexus.providers.egress import Reach, guarded_client
 from nexus.providers.openai_compatible import OpenAICompatibleAdapter
@@ -123,6 +123,13 @@ class FakeRegistry:
 @dataclass
 class FakeRoutes:
     items: dict[str, ActiveRoute] = field(default_factory=dict)
+    shadow_permits: int = 1_000_000  # leased shadow decisions (migration 0009)
+
+    def shadow_permit(self, tenant_id: uuid.UUID, shadow: Shadow) -> bool:
+        if self.shadow_permits <= 0:
+            return False
+        self.shadow_permits -= 1
+        return True
 
     async def active(self, tenant_id: uuid.UUID) -> dict[str, ActiveRoute]:
         assert tenant_id == TENANT

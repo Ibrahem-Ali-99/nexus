@@ -22,6 +22,7 @@ from nexus.api.app import create_admin_app, create_gateway_app
 from nexus.config import Settings
 from nexus.evaluation import replay
 from nexus.metering.ledger import SpillFiles
+from nexus.policy.routes_store import RouteStore
 from nexus.providers import mock
 from nexus.routing.routes import parse_policy, route_fingerprint
 from nexus.serve import Runtime, build_runtime
@@ -693,7 +694,7 @@ async def test_shadow_policy_records_without_affecting_requests_and_stops_at_its
         assert r.status_code == 409  # one enabled shadow per route
         client = live.sdk((await live.new_key())["key"])
         ids = []
-        for _ in range(3):
+        for _ in range(6):  # the first sampled request only fetches a lease (never waits)
             raw = await client.chat.completions.with_raw_response.create(
                 model="chat", messages=[{"role": "user", "content": "x"}], max_tokens=4
             )
@@ -702,10 +703,9 @@ async def test_shadow_policy_records_without_affecting_requests_and_stops_at_its
             await live.row(ids[-1])
             await asyncio.sleep(0.2)  # the counter is advanced with the ledger flush
         records = [(await http.get(f"{base}/decisions/{i}", headers=headers)).json() for i in ids]
-        shadows = [rec["shadow"] for rec in records]
-        assert shadows[0] is not None
-        assert shadows[1] is not None
-        assert shadows[2] is None  # the cap of 2 was reached
+        shadows = [rec["shadow"] for rec in records if rec["shadow"] is not None]
+        assert len(shadows) == 2  # the strict cap of 2, from leases
+        assert records[0]["shadow"] is None
         assert shadows[0]["chosen"] == "t/long"
         assert shadows[0]["agreement"] is False
         assert shadows[0]["predicted_cost_delta_usd"] == 0.0  # same list prices
@@ -851,3 +851,46 @@ async def test_route_activation_requires_passing_evidence_bound_to_the_version(
         assert approvals[-1]["details"]["evaluation_run"] == good
         assert approvals[-1]["details"]["route_fingerprint"] == fp2
         assert approvals[-1]["details"]["dataset_fingerprint"] == "d" * 64
+
+
+async def test_shadow_leases_never_exceed_the_cap_across_replicas(
+    live: Live, tenants: Tenants
+) -> None:
+    """Migration 0009: two route stores (replicas) racing for leases are granted exactly
+    max_decisions in total, never more (row lock plus CHECK)."""
+    headers = live.admin_headers()
+    base = f"{live.admin}/admin/v1/tenants/{live.tenant}"
+    async with httpx.AsyncClient() as http:
+        r = await http.post(
+            f"{base}/routes",
+            headers=headers,
+            json={
+                "name": "lease",
+                "activate": True,
+                "definition": {"strategy": "static", "candidates": ["t/echo"]},
+            },
+        )
+        assert r.status_code == 201, r.text
+        r = await http.post(
+            f"{base}/shadow-policies",
+            headers=headers,
+            json={
+                "name": "racer", "target_route": "lease", "sample_rate": 1.0,
+                "max_decisions": 37,
+                "definition": {"strategy": "static", "candidates": ["t/long"]},
+            },
+        )  # fmt: skip
+        assert r.status_code == 201, r.text
+    database = live.runtime.database
+    replicas = [RouteStore(database, ttl_seconds=0) for _ in range(2)]
+    shadow = (await replicas[0].active(live.tenant))["lease"].shadow
+    assert shadow is not None
+    keys = [(live.tenant, shadow.name, shadow.created_at)] * 2
+    await asyncio.gather(*(replicas[i % 2]._lease(keys[i % 2]) for i in range(12)))
+    granted = sum(sum(store._leases.values()) for store in replicas)
+    assert granted == 37
+    leased = await live.owner.fetchval(
+        "SELECT decisions_leased FROM nexus.shadow_policy WHERE tenant_id = $1 AND name = 'racer'",
+        live.tenant,
+    )
+    assert leased == 37
