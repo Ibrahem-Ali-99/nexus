@@ -18,9 +18,12 @@ die() { log "ERROR: $*" >&2; exit 1; }
 
 require_env_file() {
   [[ -f "$ENV_FILE" ]] || die "$ENV_FILE is missing (copy platform.env.example and fill it)"
-  local mode
-  mode="$(stat -c %a "$ENV_FILE")"
-  [[ "$mode" == "600" ]] || die "$ENV_FILE must be mode 600 (is $mode)"
+  # Owner-only on Linux (the VPS). Other hosts (a Windows rehearsal) cannot express the mode.
+  if [[ "$(uname -s)" == Linux ]]; then
+    local mode
+    mode="$(stat -c %a "$ENV_FILE")"
+    [[ "$mode" == "600" ]] || die "$ENV_FILE must be mode 600 (is $mode)"
+  fi
   if grep -q 'CHANGE_ME' "$ENV_FILE"; then die "$ENV_FILE still contains CHANGE_ME values"; fi
 }
 
