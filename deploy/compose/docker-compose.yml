@@ -63,6 +63,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
     volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]  # scrape the gateway on the host
     ports: ["127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/-/ready"]
