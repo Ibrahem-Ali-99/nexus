@@ -70,7 +70,7 @@ cancellation, the evaluation gate and the synthetic-history restrictions (627 te
 | GitHub Actions | every `uses:` pinned to a full commit SHA; workflow `permissions: contents: read` |
 | Images run as non-root | `nexus` and `node` users (CI-enforced) |
 | SBOMs | [sbom/](../sbom/): CycloneDX 1.5 (Python runtime 54 components, Python all 100; console 13 production packages as resolved by `npm sbom --omit dev`), SPDX 2.3 (console) |
-| **Container OS-package CVE scan** | **Not performed**: no scanner is installed, and Docker Scout needs a Docker Hub sign-in. Needs owner approval (pull a pinned Trivy image, or sign in to Scout) |
+| Container image CVE scan | Trivy 0.69.1 (digest-pinned, owner-approved) on both images ([trivy-images.txt](evidence/f2/trivy-images.txt)). The first scan found HIGH/CRITICAL issues with fixes available: Debian packages (glibc, PAM, util-linux, zlib, zstd) older than Debian's security updates, and the console's bundled npm CLI (tar, cross-spawn, pacote, sigstore and others). **Remediated:** runtime stages now apply Debian security updates and the console image drops npm, npx and corepack (never used by `node server.js`). **After:** 0 HIGH/CRITICAL with a fix available. Remaining HIGH/CRITICAL have no Debian fix and no reachable path: Kerberos (linked only by libtirpc, never loaded), SQLite (only Python's unused `sqlite3` module), zlib CVE-2023-45853 (minizip, will-not-fix), ncurses, perl, gzip, acl and systemd libraries (no network input). Re-scan on every image build after publication |
 
 ## 4. Licensing and redistribution
 
@@ -99,8 +99,10 @@ no change to the request path.
 | Criterion | State |
 |---|---|
 | No real secret or confidential information | Met (owner e-mail in commit metadata is the owner's decision) |
-| No unresolved critical/high exploitable vulnerability | Met for application and dependencies; **container OS packages not scanned** |
+| No unresolved critical/high exploitable vulnerability | Met: application, dependencies and images (no fixable or reachable HIGH/CRITICAL; see §3) |
 | Redistribution licensing certain | Met for committed assets; project licence pending owner choice |
 | Mandatory tests pass | Met (see final report) |
 | No unsupported documentation claims | Reviewed; standards are self-assessed, not certified |
-| Required release evidence present | Missing: container OS-package vulnerability scan |
+| Required release evidence present | Met: `docs/evidence/f2/` (scans, probes, RLS, gate, e2e) |
+
+**Gate result: PASS**, subject to the owner's decisions on the licence (`U-06`) and on the author e-mail in commit metadata.

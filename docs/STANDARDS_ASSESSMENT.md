@@ -81,7 +81,7 @@ the primary documents in this audit; ASVS IDs were read from the official v5.0.0
 |---|---|---|
 | A01 Broken Access Control (incl. SSRF) / API1, API5, API7 | Pass | probe, rls, egress guard |
 | A02 Security Misconfiguration / API8 | Partial | secure defaults verified; demo Compose publishes datastores on 127.0.0.1 for operators; console needs an access layer |
-| A03 Software Supply Chain Failures | Partial | pinned lockfiles, digests and Action SHAs; audits clean; **container OS packages not scanned** (see RELEASE_AUDIT) |
+| A03 Software Supply Chain Failures | Pass | pinned lockfiles, digests and Action SHAs; audits clean; Trivy image scan: no fixable or reachable HIGH/CRITICAL (RELEASE_AUDIT §3); no signed provenance yet (see SLSA) |
 | A04 Cryptographic Failures | Pass | AES-256-GCM session seal, TLS, encrypted cache |
 | A05 Injection | Pass | parameterised SQL; probe |
 | A06 Insecure Design | Pass | threat model in docs/SECURITY.md; ADR-013 constraints |
@@ -166,5 +166,4 @@ they are in development; content capture is off (ADR-012).
 ## SPDX and CycloneDX
 
 **Pass for source dependencies:** [sbom/](../sbom/) holds CycloneDX 1.5 (Python, from `uv.lock`;
-console) and SPDX 2.3 (console). **Not done:** image SBOMs (needs a scanner such as Syft or
-Docker Scout).
+console) and SPDX 2.3 (console). **Not done:** image SBOMs (Trivy can emit them; add to the release build).

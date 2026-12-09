@@ -15,6 +15,10 @@ COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
+# Debian security updates on top of the pinned base, which upstream rebuilds only periodically
+# (Trivy, F2). This trades bit-for-bit reproducibility for patched system libraries.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --user-group --home-dir /app nexus \
  && mkdir -p /app/data/spill && chown -R nexus:nexus /app
 WORKDIR /app

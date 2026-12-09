@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T15:09:52.282432+00:00",
+  "at": "2026-12-09T15:17:44.843646+00:00",
   "results": [
     {
       "plane": "edge",
@@ -68,7 +68,7 @@
       "plane": "edge",
       "attack": "response header content-security-policy",
       "expected": "present",
-      "observed": "default-src 'self'; script-src 'self' 'nonce-OTJhMWVmZjEtMWJhNS00MDY2LTkyOTEtMDU2ZjY2NmYxYWI0' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 's",
+      "observed": "default-src 'self'; script-src 'self' 'nonce-ZGNkYTdjZGItYTQ4NS00MWE5LTg1MTMtZmQ5MmVkNDJjNDJj' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 's",
       "passed": true
     },
     {
