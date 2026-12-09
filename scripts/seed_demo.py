@@ -265,8 +265,16 @@ async def routes_and_gate(admin: Admin, t: str, gateway: str, eval_key: str) -> 
         r = await admin.call("GET", f"{base}/routes/support", ok=(200, 404))
         return list(r.json()["versions"]) if r.status_code == 200 else []
 
+    def same(stored: dict[str, Any], definition: dict[str, Any]) -> bool:
+        # The API stores the normalised definition (defaults filled in).
+        return all(stored.get(k) == v for k, v in definition.items())
+
     def active() -> dict[str, Any] | None:
         return next((v["definition"] for v in current if v["active"]), None)
+
+    def is_active(definition: dict[str, Any]) -> bool:
+        live = active()
+        return live is not None and same(live, definition)
 
     async def evidence(name: str, arms: list[dict[str, Any]], baseline: str) -> str:
         return await register(admin, run_experiment(name, arms, baseline, gateway, eval_key))
@@ -287,13 +295,13 @@ async def routes_and_gate(admin: Admin, t: str, gateway: str, eval_key: str) -> 
         await go_live(ROUTE_V1, run)
         result["v1"] = run
         current = await versions()
-    if active() == ROUTE_V1:
+    if is_active(ROUTE_V1):
         arms = [{"name": "current", "route": ROUTE_V1}, {"name": "cheapest", "route": ROUTE_V2}]
         run = await evidence("demo-support-v2", arms, "current")
         await go_live(ROUTE_V2, run)
         result["v2"] = run
         current = await versions()
-    if active() == ROUTE_V2 and not any(v["definition"] == ROUTE_V3 for v in current):
+    if is_active(ROUTE_V2) and not any(same(v["definition"], ROUTE_V3) for v in current):
         arms = [{"name": "current", "route": ROUTE_V2}, {"name": "flaky-only", "route": ROUTE_V3}]
         run = await evidence("demo-support-v3", arms, "current")
         created = await admin.call(
@@ -330,9 +338,10 @@ async def shadow(admin: Admin, t: str) -> None:
 
 async def traffic(gateway: str, keys: dict[str, dict[str, str]]) -> dict[str, int]:
     outcomes: dict[str, int] = {}
+    slots = asyncio.Semaphore(8)  # below the tenant's concurrency limit (32)
 
     async def send(key: str, body: dict[str, Any]) -> None:
-        async with httpx.AsyncClient(timeout=30) as http:
+        async with slots, httpx.AsyncClient(timeout=30) as http:
             r = await http.post(
                 f"{gateway}/v1/chat/completions",
                 headers={"authorization": f"Bearer {keys[key]['key']}"},
