@@ -267,6 +267,36 @@ html {
   translate: 0 -50%;
 }
 
+/* Demo workspace disclosure — wider than a field hint. */
+.nx-demo-info {
+  position: relative;
+}
+.nx-demo-info > [role="tooltip"] {
+  display: none;
+  position: absolute;
+  z-index: 50;
+  right: 0;
+  top: calc(100% + 8px);
+  width: min(320px, 85vw);
+  max-width: 85vw;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 10px 12px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  translate: 0 -4px;
+  transition: opacity 120ms, translate 120ms;
+}
+.nx-demo-info:hover > [role="tooltip"],
+.nx-demo-info:focus-within > [role="tooltip"] {
+  display: block;
+  opacity: 1;
+  translate: 0 0;
+}
+
 /* The loading skeleton shimmer; disabled with reduced motion below. */
 @keyframes nx-shimmer {
   from {

@@ -1,0 +1,141 @@
+{
+  "base": "https://localhost:31443",
+  "started": 1796936264.085115,
+  "results": [
+    {
+      "probe": "entry page is the demo entry",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "no credential sign-in field on the public site",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo entry form found",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo session issued",
+      "held": true,
+      "detail": "status 303"
+    },
+    {
+      "probe": "session cookie is HttpOnly, SameSite=Strict",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/ renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/decisions renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/budgets renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/audit renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/access renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "demo page /t/<demo>/playground renders",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "another tenant's data is refused by the admin API",
+      "held": true,
+      "detail": "status 200"
+    },
+    {
+      "probe": "operator pages redirect visitors to their own tenant",
+      "held": true,
+      "detail": "status 200"
+    },
+    {
+      "probe": "no budget form offered to visitors",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "approved route streams",
+      "held": true,
+      "detail": "status 200"
+    },
+    {
+      "probe": "unapproved model mock/echo refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "unapproved model demo/premium-us refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "unapproved model gpt-4o refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "unapproved model ollama/qwen2.5-0.5b refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "over-long prompt refused",
+      "held": true,
+      "detail": "status 422"
+    },
+    {
+      "probe": "other tenant refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "cross-origin playground call refused",
+      "held": true,
+      "detail": "status 403"
+    },
+    {
+      "probe": "playground without a session refused",
+      "held": true,
+      "detail": "status 401"
+    },
+    {
+      "probe": "per-visitor limit holds despite spoofed X-Forwarded-For",
+      "held": true,
+      "detail": "codes [200, 200, 200, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429]"
+    },
+    {
+      "probe": "public session rejected by the admin console",
+      "held": true,
+      "detail": "status 307"
+    },
+    {
+      "probe": "admin console is the credential sign-in (private)",
+      "held": true,
+      "detail": ""
+    },
+    {
+      "probe": "no server secret in any response",
+      "held": true,
+      "detail": "10 secrets checked"
+    }
+  ]
+}

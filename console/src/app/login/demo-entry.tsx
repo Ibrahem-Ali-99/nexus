@@ -20,8 +20,7 @@ export function DemoEntry() {
         {pending ? "Opening the demo…" : "Explore the demo"}
       </button>
       <p className="text-2xs leading-relaxed text-faint">
-        Your session lasts an hour and is yours alone. Changes are disabled; the demo data is reset
-        regularly.
+        Your session lasts an hour and is read-only. Demonstration data may be refreshed on a schedule.
       </p>
     </form>
   );

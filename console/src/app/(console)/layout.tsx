@@ -1,18 +1,37 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { signOut } from "@/app/actions";
+import { DemoWorkspaceIndicator, type DemoWorkspaceVariant } from "@/components/demo-workspace";
 import { Icon, Logo } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
-import { TenantChrome } from "@/components/tenant-chrome";
+import { activeTenant, TenantChrome } from "@/components/tenant-chrome";
 import { ThemeSwitch, type ThemeChoice } from "@/components/theme-switch";
-import { requireSession } from "@/lib/admin";
+import { requireSession, tryAdmin } from "@/lib/admin";
+import { isSynthetic } from "@/lib/nav";
+import type { Session } from "@/lib/session";
 
 const ROLE: Record<string, string> = { operator: "Operator", tenant_admin: "Tenant admin", viewer: "Viewer" };
 
+async function demoWorkspace(session: Session): Promise<{ variant: DemoWorkspaceVariant; snapshotDate?: string } | null> {
+  if (session.kind === "showcase") {
+    const snapshotDate = process.env.SHOWCASE_CAPTURED_DATE;
+    return { variant: "showcase", snapshotDate: snapshotDate || undefined };
+  }
+  if (session.kind === "public_demo") return { variant: "hosted-viewer" };
+  const tenantId = (await activeTenant()) ?? session.tenantId;
+  if (!tenantId) return null;
+  const detail = await tryAdmin<{ name: string }>(`/admin/v1/tenants/${tenantId}`, session);
+  if (detail.ok && isSynthetic(detail.data.name)) return { variant: "hosted" };
+  return null;
+}
+
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const session = await requireSession();
+  const workspace = await demoWorkspace(session);
   const stamp = (await cookies()).get("nx_theme")?.value;
-  const theme: ThemeChoice = stamp === "light" || stamp === "dark" ? stamp : "system";
+  const theme: ThemeChoice =
+    stamp === "light" || stamp === "dark" || stamp === "system" ? stamp : "dark";
+  const sessionLabel = session.kind === "public_demo" || session.kind === "showcase";
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[244px_1fr] lg:bg-[linear-gradient(to_right,var(--sheet)_244px,transparent_244px)]">
       <a
@@ -40,10 +59,15 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rule bg-sheet/90 px-4 py-2 backdrop-blur-sm sm:px-6">
           <TenantChrome session={session} slot="select" />
           <div className="flex items-center gap-2 text-sm">
-            <span className="hidden items-center gap-2 rounded-md border border-rule px-2 py-1 text-2xs text-graphite sm:flex">
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-pass" />
-              {session.kind === "public_demo" ? <>Public demo <span className="font-medium text-ink">read-only</span></> : <>Signed in as <span className="font-medium text-ink">{ROLE[session.role] ?? session.role}</span></>}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {workspace ? <DemoWorkspaceIndicator variant={workspace.variant} snapshotDate={workspace.snapshotDate} /> : null}
+              {!sessionLabel ? (
+                <span className="hidden items-center gap-2 rounded-md border border-rule px-2 py-1 text-2xs text-graphite sm:flex">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-pass" />
+                  Signed in as <span className="font-medium text-ink">{ROLE[session.role] ?? session.role}</span>
+                </span>
+              ) : null}
+            </div>
             <ThemeSwitch initial={theme} />
             <form action={signOut}>
               <button

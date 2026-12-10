@@ -22,7 +22,7 @@ export default async function Tenants() {
             <tbody>
               {list.data.tenants.map((t) => (
                 <tr key={t.id} className="border-t border-rule">
-                  <td className="py-1.5"><Link href={`/t/${t.id}`} className="text-signal underline-offset-2 hover:underline">{t.name}</Link>{isSynthetic(t.name) ? <span className="ml-2"><State tone="synthetic">synthetic</State></span> : null}</td>
+                  <td className="py-1.5"><Link href={`/t/${t.id}`} className="text-signal underline-offset-2 hover:underline">{t.name}</Link>{isSynthetic(t.name) ? <span className="ml-2"><State tone="synthetic">Demo workspace</State></span> : null}</td>
                   <td className="py-1.5"><Mono>{t.id}</Mono></td>
                   <td className="py-1.5">{t.classification_floor}</td>
                   <td className="py-1.5">{t.allowed_regions.length ? t.allowed_regions.join(", ") : "any"}</td>

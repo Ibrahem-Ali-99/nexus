@@ -12,6 +12,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports: ["127.0.0.1:${NEXUS_PG_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
+    networks:
+      default:
+        aliases: [postgres]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nexus_owner -d nexus"]
       interval: 5s
@@ -31,6 +34,9 @@ services:
       DEFAULT_POOL_SIZE: "20"
       MAX_PREPARED_STATEMENTS: "0"
     ports: ["127.0.0.1:${NEXUS_PGBOUNCER_PORT:-6432}:5432"]
+    networks:
+      default:
+        aliases: [pgbouncer]
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -39,6 +45,9 @@ services:
     command: ["valkey-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     ports: ["127.0.0.1:${NEXUS_VALKEY_PORT:-6379}:6379"]
     volumes: [valkeydata:/data]
+    networks:
+      default:
+        aliases: [valkey]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -52,6 +61,9 @@ services:
     ports:
       - "127.0.0.1:${NEXUS_OTLP_GRPC_PORT:-4317}:4317"
       - "127.0.0.1:${NEXUS_OTLP_HTTP_PORT:-4318}:4318"
+    networks:
+      default:
+        aliases: [otel-collector]
     healthcheck:
       # The contrib image is distroless (no shell/curl); rely on the collector's own health
       # extension via a dependent check from Prometheus scraping instead. Mark healthy once running.

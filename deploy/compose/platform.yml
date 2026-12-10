@@ -56,7 +56,9 @@ services:
     init: true
     networks:
       default:
-        aliases: [gateway, prometheus]
+        # Short names for Caddy upstreams and Prometheus targets. Recreate this service if a proxy
+        # logs "lookup gateway: no such host" after an engine upgrade (aliases attach at create).
+        aliases: [gateway, prometheus, pod]
     ports:
       - "127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090"
     restart: unless-stopped

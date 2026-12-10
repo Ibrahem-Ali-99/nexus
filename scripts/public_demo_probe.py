@@ -110,12 +110,25 @@ class Probe:
         login = self.http.get("/login")
         html = self.keep(login.text)
         self.check(
-            "entry page is the demo entry", login.status_code == 200 and "Explore the demo" in html
+            "entry page is the demo entry",
+            login.status_code == 200
+            and (
+                "Explore the demo" in html
+                or "Explore the NEXUS console" in html
+                or "Demo workspace" in html
+            ),
         )
         self.check("no credential sign-in field on the public site", 'name="token"' not in html)
 
         # 2. A visitor session, through the form exactly as a browser without JavaScript sends it.
-        entry = next((f for f in forms(html) if any(k.startswith("$ACTION") for k in f)), None)
+        entry = next(
+            (
+                f
+                for f in forms(html)
+                if any(k.startswith("$ACTION") for k in f) or "$ACTION_KEY" in f
+            ),
+            None,
+        )
         if not self.check("demo entry form found", entry is not None) or entry is None:
             return None
         started = self.submit("/login", entry)

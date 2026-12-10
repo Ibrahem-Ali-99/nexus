@@ -44,6 +44,9 @@ data/spill/
 
 # Platform secrets for deploy/compose/platform.yml (copy of platform.env.example)
 deploy/compose/platform.env
+deploy/compose/integration.env
+deploy/compose/e2e.local.env
+.claude/
 
 # Assistant instruction file (kept locally, not published)
 CLAUDE.md

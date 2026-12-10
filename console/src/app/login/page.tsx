@@ -23,10 +23,10 @@ export default async function LoginPage({
           </div>
           {demo ? (
             <>
-              <h1 className="mt-10 text-2xl font-semibold tracking-[-0.02em]">Explore the NEXUS demo</h1>
+              <h1 className="mt-10 text-2xl font-semibold tracking-[-0.02em]">Explore the NEXUS console</h1>
               <p className="mt-2 text-graphite">
-                A read-only console on a synthetic tenant: generated traffic, mock models and no real
-                customer data. The playground answers from a mock provider; nothing calls a paid model.
+                Open a read-only <span className="font-medium text-ink">Demo workspace</span> with sample routing,
+                usage and reliability data. Try the playground with approved demonstration models.
               </p>
             </>
           ) : (
