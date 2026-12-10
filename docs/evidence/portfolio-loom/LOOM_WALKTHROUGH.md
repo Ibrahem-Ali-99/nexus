@@ -80,7 +80,9 @@ Includes **dark** and **light** overview captures; axe on **15 routes × 2 theme
 | Check | Result |
 |-------|--------|
 | `public_demo_probe.py` → `public-demo-probe.json` | **27/27** (after viewer token sync + mock healthy) |
-| Playwright E2E (HTTPS `8443`, `nexus-e2e` stack, post-commit seed) | See release report |
+| Playwright E2E (HTTPS `8443`, `nexus-e2e`, 14 passed) | Local + CI job **e2e** on PR #3 |
+| GitHub Pages deploy | **`d5c437d`** — workflow **48648031405** success |
+| Production smoke | https://ibrahem-ali-99.github.io/nexus/ — dark default, decision `02656d3d…` shows circuit open → ok fallback |
 | `uv run --env-file deploy/compose/integration.env python scripts/check.py` | **627** tests pass |
 | Showcase `build:showcase` | **223** pages |
 
