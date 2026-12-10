@@ -46,6 +46,7 @@ data/spill/
 deploy/compose/platform.env
 deploy/compose/integration.env
 deploy/compose/e2e.local.env
+.claude/
 
 # Assistant instruction file (kept locally, not published)
 CLAUDE.md
