@@ -82,12 +82,7 @@ edit("app/(console)/platform/page.tsx", '/readyz`, { cache: "no-store",', '/read
 // The theme comes from the browser (the switch already stores it client-side), not a cookie.
 edit("app/layout.tsx", `(await cookies()).get("nx_theme")?.value`, `(undefined as string | undefined)`);
 edit("app/(console)/layout.tsx", `(await cookies()).get("nx_theme")?.value`, `(undefined as string | undefined)`);
-// Header chrome: say what this is, and no sign-out.
-edit(
-  "app/(console)/layout.tsx",
-  `{session.kind === "public_demo" ? <>Public demo <span className="font-medium text-ink">read-only</span></>`,
-  `{session.kind === "showcase" ? <>Static showcase <span className="font-medium text-ink">simulated</span></> : session.kind === "public_demo" ? <>Public demo <span className="font-medium text-ink">read-only</span></>`,
-);
+// No sign-out in the static export.
 {
   const file = path.join(src, "app/(console)/layout.tsx");
   const text = fs.readFileSync(file, "utf8");
@@ -97,13 +92,13 @@ edit(
 }
 edit(
   "app/(console)/layout.tsx",
-  `import { requireSession } from "@/lib/admin";`,
-  `import { requireSession } from "@/lib/admin";\nimport { ShowcaseBanner } from "@/showcase/banner";`,
+  `import { requireSession, tryAdmin } from "@/lib/admin";`,
+  `import { requireSession, tryAdmin } from "@/lib/admin";\nimport { ShowcasePlaygroundIntercept } from "@/showcase/banner";`,
 );
 edit(
   "app/(console)/layout.tsx",
-  `lg:px-8 lg:py-7">\n          {children}`,
-  `lg:px-8 lg:py-7">\n          <ShowcaseBanner capturedAt={process.env.SHOWCASE_CAPTURED_DATE ?? ""} decision={process.env.SHOWCASE_DECISION ?? null} />\n          {children}`,
+  `<div className="min-h-screen lg:grid lg:grid-cols-[244px_1fr] lg:bg-[linear-gradient(to_right,var(--sheet)_244px,transparent_244px)]">`,
+  `<div className="min-h-screen lg:grid lg:grid-cols-[244px_1fr] lg:bg-[linear-gradient(to_right,var(--sheet)_244px,transparent_244px)]">\n      <ShowcasePlaygroundIntercept decision={process.env.SHOWCASE_DECISION ?? null} />`,
 );
 // The tenant comes from the session (one tenant), not a request header.
 edit("components/tenant-chrome.tsx", `(await headers()).get("x-nexus-path") ?? ""`, `""`);

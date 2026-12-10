@@ -246,14 +246,3 @@ export function Segmented({ label, options }: { label: string; options: { href: 
   );
 }
 
-export function SyntheticBanner() {
-  return (
-    <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-synthetic/30 bg-synthetic-wash px-3.5 py-2 text-sm">
-      <State tone="synthetic">Synthetic data</State>
-      <span className="text-graphite">
-        This tenant is the demo environment. Its traffic comes from the mock provider, the seed script
-        and a generated history; none of it is a measured benchmark result.
-      </span>
-    </div>
-  );
-}

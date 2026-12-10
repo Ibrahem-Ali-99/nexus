@@ -73,6 +73,8 @@ test.describe("operator", () => {
 
   test("dark theme and mobile layout", async ({ page }) => {
     await page.goto(`/t/${TENANT}`);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByRole("radio", { name: "Dark theme" })).toHaveAttribute("aria-checked", "true");
     // The switch applies at once (no reload) and persists across navigation.
     await page.getByRole("radio", { name: "Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

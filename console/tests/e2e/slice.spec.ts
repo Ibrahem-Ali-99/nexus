@@ -5,7 +5,7 @@ test("operator sees the demo overview, decisions and a decision's funnel", async
   await signIn(page, "OPERATOR");
   await page.goto(`/t/${TENANT}`);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(page.getByText("Synthetic data").first()).toBeVisible();
+  await expect(page.getByText("Demo workspace").first()).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/overview.png`, fullPage: true });
   await page.goto(`/t/${TENANT}/decisions`);
   await page.screenshot({ path: `${SHOTS}/decisions.png`, fullPage: true });

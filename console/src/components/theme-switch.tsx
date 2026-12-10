@@ -19,7 +19,7 @@ export function applyTheme(choice: ThemeChoice): void {
   const secure = location.protocol === "https:" ? "; secure" : "";
   if (choice === "system") {
     delete root.dataset.theme;
-    document.cookie = `nx_theme=; path=/; max-age=0; samesite=strict${secure}`;
+    document.cookie = `nx_theme=system; path=/; max-age=31536000; samesite=strict${secure}`;
   } else {
     root.dataset.theme = choice;
     document.cookie = `nx_theme=${choice}; path=/; max-age=31536000; samesite=strict${secure}`;

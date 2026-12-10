@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "e2e": "playwright test",
-    "build:showcase": "node showcase/build.mjs"
+    "build:showcase": "node showcase/build.mjs",
+    "preview:showcase": "node showcase/preview.mjs"
   },
   "dependencies": {
     "next": "16.4.6",

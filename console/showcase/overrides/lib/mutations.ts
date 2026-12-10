@@ -6,7 +6,7 @@
 export type ActionState = { ok: boolean; message: string | null };
 
 const SIMULATED =
-  "Simulated: the static showcase has no backend, so nothing was changed. In a NEXUS deployment this calls the admin API, which checks your role and writes an audit record.";
+  "Demo workspace preview only — configuration was not changed. In a deployed NEXUS stack this action runs through the admin API with role checks and an audit record.";
 
 async function simulated(): Promise<ActionState> {
   return { ok: false, message: SIMULATED };

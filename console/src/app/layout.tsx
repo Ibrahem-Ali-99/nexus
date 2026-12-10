@@ -18,10 +18,11 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const theme = (await cookies()).get("nx_theme")?.value;
+  const stamp = theme === "light" || theme === "dark" ? theme : theme === "system" ? undefined : "dark";
   return (
     <html
       lang="en"
-      data-theme={theme === "light" || theme === "dark" ? theme : undefined}
+      data-theme={stamp}
       className={`${sans.variable} ${mono.variable}`}
     >
       <body className="min-h-screen bg-paper text-ink">{children}</body>

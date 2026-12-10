@@ -16,7 +16,7 @@ export default async function Evaluations() {
     <>
       <PageHeader
         title="Experiments"
-        description="Registered offline evaluation runs (M7). Each is tied to a clean git commit, a dataset fingerprint and a seed. A run is the evidence a route activation must cite."
+        description="Registered offline evaluation runs. Each record is tied to a git commit and dataset fingerprint — the evidence required before a routing policy version goes live."
       />
       {!runs.ok ? <Problem error={runs.error} what="evaluation runs" /> : (
         <Panel>
