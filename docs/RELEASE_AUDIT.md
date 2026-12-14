@@ -15,7 +15,7 @@ mapping: [STANDARDS_ASSESSMENT.md](STANDARDS_ASSESSMENT.md). Raw evidence:
 | Machine paths | regex | benchmark provenance records `D:\Nexus\src` and NumPy's own CI build paths (`C:/Users/runneradmin/...`); no user names. Kept unchanged because they are part of hashed, cited run artefacts |
 | Request/response content | review of `benchmarks/results` logs and CSVs | no prompts or model outputs; logs contain ids and metadata only |
 | Screenshots | 54 images, PNG chunk scan; visual review | no `tEXt`/`iTXt`/`eXIf`/`tIME` metadata; content is the synthetic demo tenant only, no credentials |
-| Assistant-specific metadata | grep | `CLAUDE.md` (assistant instruction file) **removed from the published tree** in F2 (kept locally, git-ignored); its rules live on in CONTRIBUTING.md. No generated-content trailers in any commit message |
+| Assistant-specific metadata | grep | A local development instruction file was **removed from the published tree** in F2 (kept locally, git-ignored); its rules live on in CONTRIBUTING.md. No generated-content trailers in any commit message |
 | **Commit author metadata** | `git log --all --format` | all 80 commits carry the owner's personal e-mail address. **Owner decision required** (see §8); changing it needs a history rewrite, which was not performed |
 
 No real secret was found, so no rotation is required.
